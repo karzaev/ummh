@@ -41,7 +41,9 @@ final class CaptureBuffer: @unchecked Sendable {
 
     var hasFailure: Bool { failed.load(ordering: .acquiring) }
     var level: Float { lock.withLock { power } }
-    func snapshot() -> [Float] { lock.withLock { samples } }
+    func snapshot(from offset: Int = 0) -> [Float] {
+        lock.withLock { Array(samples.dropFirst(max(0, offset))) }
+    }
 
     // Called by the single AUHAL producer. All audio storage is preallocated.
     func receive(frames: UInt32, render: (UnsafeMutablePointer<AudioBufferList>) -> OSStatus) -> OSStatus {

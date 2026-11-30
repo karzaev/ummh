@@ -1,3 +1,158 @@
+diff --git a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/AsrManager+Transcription.swift b/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/AsrManager+Transcription.swift
+index 2c48cf84242cd6e9e3b5aa3b6149a2a12a0eb292..58a30e18cbcba33591b9d9bb211e2b4e91ea41e9 100644
+--- a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/AsrManager+Transcription.swift
++++ b/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/AsrManager+Transcription.swift
+@@ -3,7 +3,8 @@ import Foundation
+ extension AsrManager {
+ 
+     internal func transcribeWithState(
+-        _ audioSamples: [Float], decoderState: inout TdtDecoderState, language: Language? = nil
++        _ audioSamples: [Float], decoderState: inout TdtDecoderState, language: Language? = nil,
++        windowCache: AsrWindowCache? = nil
+     ) async throws -> ASRResult {
+         guard isAvailable else { throw ASRError.notInitialized }
+         let minimumRequiredSamples = ASRConstants.minimumRequiredSamples(forSampleRate: config.sampleRate)
+@@ -46,7 +47,8 @@ extension AsrManager {
+                 guard let self else { return }
+                 await self.progressEmitter.report(progress: progress)
+             },
+-            language: language
++            language: language,
++            windowCache: windowCache
+         )
+ 
+         return result
+@@ -591,3 +593,77 @@ extension AsrManager {
+     }
+ 
+ }
++
++// Completed-window reuse follows FluidVoice's incremental dictation design.
++// The current SDK's boundaries, decoder and seam repair remain authoritative.
++internal actor AsrWindowCache {
++    struct Key: Hashable, Sendable {
++        let start: Int
++        let end: Int
++        let context: Int
++        let emitAfter: Int?
++    }
++    private var windows: [Key: [ChunkProcessor.TokenWindow]] = [:]
++    func value(for key: Key) -> [ChunkProcessor.TokenWindow]? { windows[key] }
++    func store(_ value: [ChunkProcessor.TokenWindow], for key: Key) { windows[key] = value }
++    func retain(_ keys: Set<Key>) { windows = windows.filter { keys.contains($0.key) } }
++    var count: Int { windows.count }
++}
++
++/// Append-only recording with reusable completed windows. Full PCM remains available
++/// for the current decoder's adaptive boundaries and post-merge seam repair.
++public actor BufferedAsrSession {
++    private let manager: AsrManager
++    private let language: Language?
++    private let cache = AsrWindowCache()
++    private var samples: [Float] = []
++    private var lastResult: ASRResult?
++    private var busy = false
++    private var closed = false
++
++    public init(manager: AsrManager, language: Language? = nil) {
++        self.manager = manager
++        self.language = language
++    }
++    public var acceptedSampleCount: Int { samples.count }
++    public var cachedWindowCount: Int { get async { await cache.count } }
++
++    public func append(_ delta: [Float], startingAt offset: Int) throws {
++        guard !busy, !closed, offset == samples.count else {
++            throw ASRError.processingFailed("Audio does not belong to the active buffered session")
++        }
++        guard !delta.isEmpty else { return }
++        samples.append(contentsOf: delta)
++        lastResult = nil
++    }
++    public func preview() async throws -> ASRResult {
++        guard !busy, !closed else { throw ASRError.processingFailed("Buffered session is not available") }
++        guard samples.count >= ASRConstants.minimumRequiredSamples(forSampleRate: 16_000) else {
++            throw ASRError.invalidAudioData
++        }
++        if let lastResult { return lastResult }
++        busy = true
++        defer { busy = false }
++        do {
++            let result = try await manager.transcribeBuffered(samples, language: language, cache: cache)
++            try Task.checkCancellation()
++            lastResult = result
++            return result
++        } catch {
++            closed = true
++            throw error
++        }
++    }
++    public func finish() async throws -> ASRResult {
++        let result = try await preview()
++        closed = true
++        return result
++    }
++}
++
++extension AsrManager {
++    fileprivate func transcribeBuffered(_ samples: [Float], language: Language?, cache: AsrWindowCache) async throws -> ASRResult {
++        var state = TdtDecoderState.make(decoderLayers: decoderLayerCount)
++        return try await transcribeWithState(samples, decoderState: &state, language: language, windowCache: cache)
++    }
++}
+diff --git a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/ChunkProcessor.swift b/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/ChunkProcessor.swift
+index 1c772a99d5eee41c26bcd9e56b42f1d87a4be5ed..53f3e662b7ab3c0f119a3f43a9eb65b54a75c376 100644
+--- a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/ChunkProcessor.swift
++++ b/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/ChunkProcessor.swift
+@@ -456,7 +456,8 @@ struct ChunkProcessor {
+         using manager: AsrManager,
+         startTime: Date,
+         progressHandler: ((Double) async -> Void)? = nil,
+-        language: Language? = nil
++        language: Language? = nil,
++        windowCache: AsrWindowCache? = nil
+     ) async throws -> ASRResult {
+         let requestedConcurrency = max(1, await manager.parallelChunkConcurrency)
+         let workers = await makeWorkerPool(using: manager, count: requestedConcurrency) ?? [manager]
+@@ -495,6 +496,7 @@ struct ChunkProcessor {
+             preferSilenceAlignment: !melChunkContext && modelVersion?.isV3Family == true
+         )
+ 
++        var cacheKeys = Set<AsrWindowCache.Key>()
+         var chunkOutputs: [[TokenWindow]?] = []
+         var availableWorkers = Array(workers.indices)
+         var inFlight = 0
+@@ -576,8 +578,14 @@ struct ChunkProcessor {
+                 let index = chunkIndex
+                 let chunkStartOffset = warmupSamples > 0 ? contextStart : chunkStart
+                 chunkOutputs.append(nil)
++                let cacheKey = AsrWindowCache.Key(start: contextStart, end: audioEnd,
++                                                 context: contextSamples, emitAfter: emitTokensAfterFrame)
++                if !isLastChunk { cacheKeys.insert(cacheKey) }
+ 
+                 group.addTask {
++                    if !isLastChunk, let cached = await windowCache?.value(for: cacheKey) {
++                        return TaskResult(index: index, tokens: cached, workerIndex: workerIndex)
++                    }
+                     var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
+                     decoderState.reset()
+ 
+@@ -613,6 +621,7 @@ struct ChunkProcessor {
+                         (token: $0.0.0.0, timestamp: $0.0.0.1, confidence: $0.0.1, duration: $0.1)
+                     }
+ 
++                    if !isLastChunk { await windowCache?.store(windowData, for: cacheKey) }
+                     return TaskResult(index: index, tokens: windowData, workerIndex: workerIndex)
+                 }
+                 inFlight += 1
+@@ -711,6 +720,7 @@ struct ChunkProcessor {
+             )
+         }
+ 
++        await windowCache?.retain(cacheKeys)
+         let allTokens = mergedTokens.map { $0.token }
+         let allTimestamps = mergedTokens.map { $0.timestamp }
+         let allConfidences = mergedTokens.map { $0.confidence }
 diff --git a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/Decoder/TdtDecoderV3.swift b/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/Decoder/TdtDecoderV3.swift
 index 4f37cd15859b4d507af45a07f1cb1c2bccb680c0..3b74502cf005f0ebf112f1493cbb029a8a6d7232 100644
 --- a/Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/Decoder/TdtDecoderV3.swift

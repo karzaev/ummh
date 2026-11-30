@@ -121,20 +121,31 @@ enum CaptureError: LocalizedError {
 
 // Input-only AUHAL setup and teardown adapted from VoiceInk CoreAudioRecorder.
 // Recording-device resolution follows AudioDeviceManager+RecordingRouting.swift.
-final class AudioCapture: @unchecked Sendable {
+final class AUHALCapture: CaptureHardware, @unchecked Sendable {
     private let logger = Logger(subsystem: "xyz.karzaev.ummh", category: "capture")
     private var unit: AudioUnit?
-    private var buffer: CaptureBuffer?
+    private let bufferLock = NSLock()
+    private var storedBuffer: CaptureBuffer?
+    // Published before active=true and released only after native callback quiescence.
+    // The realtime callback never takes bufferLock.
+    private var renderBuffer: CaptureBuffer?
+    private var buffer: CaptureBuffer? {
+        get { bufferLock.withLock { storedBuffer } }
+        set { bufferLock.withLock { storedBuffer = newValue } }
+    }
     private var device: InputDevice?
     private var hardwareFormat = AudioStreamBasicDescription()
     private var initialized = false
-    private var lastFailure = false
+    private var started = false
+    private let failure = Atomic<Bool>(false)
+    private var poisoned = false
     private let active = Atomic<Bool>(false)
     private let callbacks = Atomic<UInt32>(0)
 
     var level: Float { buffer?.level ?? 0 }
-    var hasConversionFailure: Bool { buffer?.hasFailure ?? lastFailure }
-    func snapshot() -> [Float] { buffer?.snapshot() ?? [] }
+    var hasConversionFailure: Bool { failure.load(ordering: .acquiring) || (buffer?.hasFailure ?? false) }
+    func snapshot(from offset: Int) -> [Float] { buffer?.snapshot(from: offset) ?? [] }
+    func requestStop() { active.store(false, ordering: .releasing) }
 
     func validateInput() throws {
         guard let unit, let device, AudioDevices.isAlive(device.audioID) else { throw CaptureError.inputChanged }
@@ -147,20 +158,11 @@ final class AudioCapture: @unchecked Sendable {
               AudioDevices.sampleRate(device.audioID) == hardwareFormat.mSampleRate else { throw CaptureError.formatChanged }
     }
 
-    func waitUntilCapturing() async throws {
-        for _ in 0..<100 {
-            try Task.checkCancellation()
-            try validateInput()
-            if hasConversionFailure { throw CaptureError.conversion }
-            if !snapshot().isEmpty { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw CaptureError.unavailable
-    }
-
     func start(deviceUID: String) throws {
+        guard !poisoned else { throw CaptureError.unavailable }
         stop()
-        lastFailure = false
+        guard !poisoned else { throw CaptureError.unavailable }
+        failure.store(false, ordering: .releasing)
         let device = try AudioDevices.resolve(uid: deviceUID, inputs: AudioDevices.inputs(),
                                               defaultID: AudioDevices.defaultInput, lidClosed: AudioDevices.lidClosed)
         var description = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
@@ -190,11 +192,12 @@ final class AudioCapture: @unchecked Sendable {
             try Self.check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &clientFormat, size))
             let capacity = AudioDevices.bufferCapacity(device.audioID)
             buffer = try CaptureBuffer(format: format, capacity: capacity)
+            renderBuffer = buffer
             var callback = AURenderCallbackStruct(inputProc: { context, flags, time, _, frames, _ in
-                let capture = Unmanaged<AudioCapture>.fromOpaque(context).takeUnretainedValue()
+                let capture = Unmanaged<AUHALCapture>.fromOpaque(context).takeUnretainedValue()
                 capture.callbacks.wrappingAdd(1, ordering: .acquiringAndReleasing)
                 defer { capture.callbacks.wrappingSubtract(1, ordering: .acquiringAndReleasing) }
-                guard capture.active.load(ordering: .acquiring), let unit = capture.unit, let buffer = capture.buffer else { return noErr }
+                guard capture.active.load(ordering: .acquiring), let unit = capture.unit, let buffer = capture.renderBuffer else { return noErr }
                 return buffer.receive(frames: frames) { AudioUnitRender(unit, flags, time, 1, frames, $0) }
             }, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
             try Self.check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
@@ -204,6 +207,7 @@ final class AudioCapture: @unchecked Sendable {
             try validateInput()
             active.store(true, ordering: .releasing)
             try Self.check(AudioOutputUnitStart(unit))
+            started = true
             logger.notice("AUHAL input \(device.audioID, privacy: .public), \(self.hardwareFormat.mSampleRate, privacy: .public) Hz, lid closed \(AudioDevices.lidClosed, privacy: .public)")
         } catch {
             stop()
@@ -216,18 +220,37 @@ final class AudioCapture: @unchecked Sendable {
         let wasStarted = unit != nil
         active.store(false, ordering: .releasing)
         if let unit {
-            AudioOutputUnitStop(unit)
+            let status = started ? AudioOutputUnitStop(unit) : noErr
+            guard status == noErr else {
+                // A failed native stop does not establish callback quiescence.
+                poisoned = true
+                failure.store(true, ordering: .releasing)
+                return []
+            }
+            started = false
             while callbacks.load(ordering: .acquiring) > 0 { Thread.sleep(forTimeInterval: 0.001) }
-            if initialized { AudioUnitUninitialize(unit) }
-            AudioComponentInstanceDispose(unit)
+            if initialized {
+                guard AudioUnitUninitialize(unit) == noErr else {
+                    poisoned = true
+                    failure.store(true, ordering: .releasing)
+                    return []
+                }
+                initialized = false
+            }
+            guard AudioComponentInstanceDispose(unit) == noErr else {
+                poisoned = true
+                failure.store(true, ordering: .releasing)
+                return []
+            }
         }
         unit = nil
         initialized = false
         let samples = buffer?.finish() ?? []
-        lastFailure = buffer?.hasFailure ?? lastFailure
+        failure.store(hasConversionFailure, ordering: .releasing)
         buffer = nil
+        renderBuffer = nil
         device = nil
-        if wasStarted { logger.notice("AUHAL stopped, \(samples.count, privacy: .public) PCM samples, failed \(self.lastFailure, privacy: .public)") }
+        if wasStarted { logger.notice("AUHAL stopped, \(samples.count, privacy: .public) PCM samples, failed \(self.hasConversionFailure, privacy: .public)") }
         return samples
     }
 

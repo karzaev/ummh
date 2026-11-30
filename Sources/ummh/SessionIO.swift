@@ -4,11 +4,12 @@ import AppKit
 protocol AudioCapturing: AnyObject {
     @MainActor var level: Float { get }
     @MainActor var hasConversionFailure: Bool { get }
-    @MainActor func validateInput() throws
-    @MainActor func start(deviceUID: String) throws
+    @MainActor func validateInput(recover: Bool) async throws
+    @MainActor func start(deviceUID: String) async throws
     @MainActor func waitUntilCapturing() async throws
-    @MainActor func snapshot() -> [Float]
-    @MainActor @discardableResult func stop() -> [Float]
+    @MainActor func snapshot(from offset: Int) -> [Float]
+    @MainActor func requestStop()
+    @MainActor @discardableResult func stop() async -> [Float]
 }
 
 extension AudioCapture: AudioCapturing {}
@@ -16,7 +17,7 @@ extension AudioCapture: AudioCapturing {}
 protocol SpeechRecognizing: Sendable {
     func prepare(download: Bool) async throws
     func begin(language: String) async throws
-    func preview(_ samples: [Float]) async throws -> String?
+    func preview(_ samples: [Float], startingAt offset: Int) async throws -> String?
     func finish(_ samples: [Float], batchOnly: Bool) async throws -> String
 }
 

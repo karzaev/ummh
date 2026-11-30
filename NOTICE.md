@@ -7,11 +7,10 @@ https://github.com/Beingpax/VoiceInk
 
 VoiceInk reference revision `1b04d42c`.
 
-- `Sources/ummh/WordAgreementEngine.swift` retains the agreement algorithm
-  from `VoiceInk/Infrastructure/Providers/Transcription/FluidAudio/Streaming/WordAgreementEngine.swift`.
-- `Sources/ummh/SpeechEngine.swift` adapts the VAD, preview-window, tail and
-  short-session batch fallback flow from `FluidAudioStreamingProvider.swift`
-  and `FluidAudioTranscriptionService.swift`.
+- `Sources/ummh/SpeechEngine.swift` retains the short-session VAD trimming and
+  silence-padding approach from `FluidAudioStreamingProvider.swift` and
+  `FluidAudioTranscriptionService.swift`. The former word-agreement and
+  punctuation-confirmation implementation has been removed.
 - `Sources/ummh/Interface.swift` adapts the waveform amplitude/phase formula
   from `AudioVisualizerView.swift`, the live-text layout and rotating-arc
   `ProcessingIndicator` from `RecorderComponents.swift` (larger dimensions
@@ -36,7 +35,7 @@ VoiceInk reference revision `1b04d42c`.
 `resources/sounds/start.mp3` and `finish.mp3` are VoiceInk's default
 `sound5.mp3` and `sound6.mp3`, used at volume 0.3.
 
-Selected paste helpers are adapted from **FluidVoice**, copyright its contributors,
+Selected lifecycle and paste helpers are adapted from **FluidVoice**, copyright its contributors,
 under GPL-3.0:
 https://github.com/altic-dev/FluidVoice/tree/e40db323da79b5b34f1cfcfb3890ec72e31a7344
 
@@ -51,8 +50,21 @@ https://github.com/altic-dev/FluidVoice/tree/e40db323da79b5b34f1cfcfb3890ec72e31
   approach in `GlobalHotkeyManager.swift`, with a three-attempt budget.
   The existing VoiceInk-derived event-tap and hold-shortcut handling remains.
 
+- `Sources/ummh/AudioHardwareQueue.swift` adapts `BoundedAudioHardwareQueue.swift`,
+  retaining serialized native ownership and cancellation-safe cleanup. Unused
+  topology and application-coordination entry points are omitted.
+- `Sources/ummh/AudioCaptureSession.swift` follows the first-PCM attempt isolation
+  and bounded route-recovery approach in `ASRService.swift` and
+  `AudioCaptureReadinessGate.swift`, around the retained VoiceInk-derived AUHAL
+  input and converter. It does not import FluidVoice's IOProc backend or resampler.
+- Completed-window reuse and delta PCM follow `FluidAudioProvider.swift` and
+  `ParakeetIncrementalSession.swift` in FluidVoice's FluidAudio fork at
+  `386f7195670b77f2954c7ee143ec63fcb50b6c3b`. The local SDK patch keeps the pinned
+  upstream decoder, adaptive boundaries, token merger and seam repair. It does
+  not replace the SDK with that fork or import pronunciation dictionaries.
+
 FluidVoice's analytics, application services and private AI runtime are not used.
-The VoiceInk-derived components listed above remain in use.
+The remaining VoiceInk-derived components listed above are still in use.
 
 FluidAudio is an independently maintained dependency, pinned at
 `762baf6733ca0f0dbeb1ce335363fc75066bd2c9`:
@@ -64,6 +76,8 @@ are not bundled, committed or uploaded with this project.
 and the model-cache validation and file-size recovery from PR #1150, under
 FluidAudio's Apache-2.0 license. ummh also checks cache completeness before the
 existing ModelHub loader begins loading models, so repair can precede Core ML.
+The same tracked patch contains the recording-scoped BufferedAsrSession and
+completed-window cache in the existing transcription and chunk-processing files.
 https://github.com/FluidInference/FluidAudio/pull/1168
 https://github.com/FluidInference/FluidAudio/pull/1150
 

@@ -46,9 +46,10 @@ open dist/ummh.app
 
 Built with Swift, SwiftUI, AppKit and
 [FluidAudio](https://github.com/FluidInference/FluidAudio).
-Microphone capture, parts of the streaming recognition, recording UI and sounds come from
+Microphone capture, short-utterance processing, recording UI and sounds come from
 [VoiceInk](https://github.com/Beingpax/VoiceInk).
-Paste verification, keyboard-layout handling and event-tap recovery also adapt
+Window reuse, microphone recovery, paste verification, keyboard-layout handling
+and event-tap recovery also adapt
 selected code from [FluidVoice](https://github.com/altic-dev/FluidVoice).
 
 [GPL v3](LICENSE) · [Attribution](NOTICE.md) ·

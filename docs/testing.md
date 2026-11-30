@@ -8,6 +8,10 @@ Run the automated suite with:
 
 Tests cover session startup, recording, streaming previews, release, cancellation,
 stale recognition results, clipboard delivery, paste guards and shortcut handling.
+Release must drain an active preview without cancelling it; Escape must cancel it.
+Delta PCM tests check offsets and retain complete audio for finalization.
+Hardware lifecycle tests cover a blocked start, safe cancellation, serialized
+retirement, bounded recovery, preserved PCM and replacement-input readiness.
 They also cover display-sleep assertion lifetime, VoiceInk-style input selection,
 closed-lid fallback, loss of input before release and headset identification.
 The capture queue is exercised with deterministic 44.1/48 kHz PCM, stereo downmix,
@@ -52,7 +56,11 @@ Close the lid before starting each closed-lid recording. If no external input is
 available, expect a clear error rather than a successful silent recording. Check
 Escape followed by another recording with both input settings. Change only the
 audio output during recording and check that capture continues. Unplug the active
-input and check cancellation without pasted text, then reconnect and start again.
+input and check bounded recovery to an available input, including audio captured
+before the interruption. Speech during the outage can be lost. If no input becomes
+ready, conversion fails or cleanup is unsafe, expect cancellation without pasted
+text. Reconnect and verify another recording. Release during recovery must not
+restart a microphone after recording ends.
 Include different input and output sample rates, such as 44.1 kHz and 48 kHz.
 The system input/output settings must remain unchanged after these checks.
 
@@ -84,7 +92,9 @@ dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav --batch
 ```
 
 Replay writes the supplied recording's transcript to standard output. It does not
-record audio or change the clipboard. Replay timings measure computation rather
+record audio or change the clipboard. Close diagnostic replay processes before
+launching the GUI: they share its bundle identifier and may be treated as another
+running instance. Replay timings measure computation rather
 than live microphone latency.
 
 ## Network verification
@@ -113,7 +123,7 @@ publish transcripts, raw traces, signing details or local paths.
 
 Compare a candidate against the pinned FluidAudio revision in separate Release
 builds, applying one upstream change at a time. Keep SpeechEngine,
-WordAgreementEngine, model files and mono Float32 16 kHz input identical. Warm
+the current decoder, model files and mono Float32 16 kHz input identical. Warm
 the models before measurement and alternate the baseline/candidate order across
 rounds. Compare exact transcript strings in Auto and Russian modes, finalization
 time, first-text timing and peak process RSS.
@@ -131,3 +141,21 @@ and the model loads afterward. Also test altered weights with the original file
 size: the layout and size checks in
 [FluidAudio PR #1150](https://github.com/FluidInference/FluidAudio/pull/1150)
 do not provide a content checksum. A valid cached model must still load offline.
+
+## Buffered-decoder parity
+
+An optional real-model check runs entirely on local Float32 16 kHz recordings:
+
+```sh
+UMMH_ASR_FIXTURES=/path/to/local/fixtures ./scripts/test.sh -c release \
+  --filter BufferedRecognitionTests/testBufferedMatchesCurrentBatchDecoderOnLocalRecordings
+```
+
+The directory contains `long-60.f32`, `long-180.f32` and `long-600.f32`.
+Without the environment variable, the check skips. It requires installed Parakeet
+v3 models, enables offline model loading and never downloads fixtures or weights.
+It appends one second of PCM at a time, verifies completed-window reuse, compares
+cached text with a clean full pass of the same decoder, and rejects appends after
+finalization. Timings are computation after completed previews, not live release
+or insertion latency. Keep recordings, transcripts and timing logs outside Git.
+Check uninterrupted natural speech separately from concatenated fixture replays.

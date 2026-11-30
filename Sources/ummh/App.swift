@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controller.cancel()
-        controller.capture.stop()
+        controller.capture.requestStop()
         hotkey.stop()
     }
 

@@ -34,14 +34,14 @@ enum Diagnostics {
             let transcriptionStart = Date()
             if !batch {
                 for end in stride(from: 16_000, through: audio.count, by: 16_000) {
-                    let text = try await engine.preview(Array(audio.prefix(end)))
+                    let text = try await engine.preview(Array(audio[(end - 16_000)..<end]), startingAt: end - 16_000)
                     if firstPartial == nil, let text, !text.isEmpty { firstPartial = Date().timeIntervalSince(transcriptionStart) }
                 }
             }
             let stopped = Date()
             let text = try await engine.finish(audio, batchOnly: batch)
             let result: [String: Any] = [
-                "mode": batch ? "batch" : "agreement-replay", "language": language,
+                "mode": batch ? "batch" : "buffered-replay", "language": language,
                 "audioSeconds": Double(audio.count) / 16_000,
                 "loadSeconds": loaded.timeIntervalSince(start),
                 "decodeSeconds": Date().timeIntervalSince(transcriptionStart),

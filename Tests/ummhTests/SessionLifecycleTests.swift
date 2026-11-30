@@ -65,6 +65,23 @@ final class SessionLifecycleTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviewsReceiveOnlyNewPCMAndReleaseKeepsCompleteRecording() async {
+        let rig = Rig()
+        await rig.recording()
+        await rig.preview()
+        await eventually { rig.speech.previewSamples.count == 1 }
+        rig.audio.samples += [0.3, 0.4]
+        await rig.preview()
+        await eventually { rig.speech.previewSamples.count == 2 }
+        XCTAssertEqual(rig.speech.previewOffsets, [0, 3])
+        XCTAssertEqual(rig.speech.previewSamples[1], [0.3, 0.4])
+        rig.controller.release()
+        await eventually { rig.controller.phase == .copied }
+        XCTAssertEqual(rig.speech.finalSamples, [0.1, -0.1, 0.2, 0.3, 0.4])
+        rig.clock.advance(.milliseconds(700))
+    }
+
+    @MainActor
     func testCancellationDuringBeginBlocksRestartAndNeverStartsMicrophone() async {
         let rig = Rig()
         await rig.ready()
@@ -146,6 +163,7 @@ final class SessionLifecycleTests: XCTestCase {
         preview.resume("partial")
         await eventually { rig.controller.phase == .copied }
         XCTAssertFalse(rig.speech.overlapped)
+        XCTAssertEqual(rig.speech.previewCancellations, [false], "Release must preserve incremental decoder state")
         XCTAssertEqual(rig.delivery.copies.count, 1)
         rig.clock.advance(.milliseconds(700))
     }
@@ -373,7 +391,8 @@ final class SessionLifecycleTests: XCTestCase {
     func testUsableInputCheckDoesNotCancelRecording() async {
         let rig = Rig()
         await rig.recording()
-        rig.controller.checkAudioInput()
+        await rig.preview()
+        await eventually { rig.controller.partialText == "partial" }
         XCTAssertEqual(rig.controller.phase, .recording)
         XCTAssertTrue(rig.audio.active)
         XCTAssertTrue(rig.sleepPrevention.active)
@@ -392,11 +411,10 @@ final class SessionLifecycleTests: XCTestCase {
         await rig.ready()
         rig.controller.press()
         await eventually { startup.waiting }
-        rig.controller.checkAudioInput()
+        startup.resume(())
+        await eventually { rig.controller.phase == .failed }
         XCTAssertFalse(rig.audio.active)
         XCTAssertFalse(rig.sleepPrevention.active)
-        startup.resume(())
-        await eventually { rig.controller.phase == .ready }
         XCTAssertEqual(rig.controller.message, CaptureError.lidClosed.errorDescription)
         XCTAssertTrue(rig.delivery.copies.isEmpty)
         XCTAssertEqual(rig.sound.starts, 0)
@@ -405,8 +423,8 @@ final class SessionLifecycleTests: XCTestCase {
     @MainActor
     func testInputLossCancelsAndPreservesReason() async {
         let rig = Rig()
-        rig.audio.configurationError = CaptureError.inputChanged
         await rig.recording()
+        rig.audio.configurationError = CaptureError.inputChanged
         await rig.preview()
         await eventually { rig.controller.phase == .ready }
         XCTAssertTrue(rig.controller.message.contains("microphone disconnected or changed"))
@@ -474,11 +492,11 @@ private final class FakeAudio: AudioCapturing {
     var starts = 0
     var stops = 0
     var devices: [String] = []
-    let samples: [Float] = [0.1, -0.1, 0.2]
+    var samples: [Float] = [0.1, -0.1, 0.2]
     var startup: Suspension<Void>?
     var startError: Error?
     var configurationError: Error?
-    func validateInput() throws {
+    func validateInput(recover: Bool) async throws {
         if let configurationError { throw configurationError }
     }
     func start(deviceUID: String) throws {
@@ -487,8 +505,12 @@ private final class FakeAudio: AudioCapturing {
         devices.append(deviceUID)
         active = true
     }
-    func waitUntilCapturing() async throws { if let startup { try await startup.wait() } }
-    func snapshot() -> [Float] { samples }
+    func waitUntilCapturing() async throws {
+        if let startup { try await startup.wait() }
+        if let configurationError { throw configurationError }
+    }
+    func snapshot(from offset: Int) -> [Float] { Array(samples.dropFirst(offset)) }
+    func requestStop() { if active { stops += 1; active = false } }
     @discardableResult func stop() -> [Float] {
         if active { stops += 1; active = false }
         return samples
@@ -511,6 +533,9 @@ private final class FakeSpeech: SpeechRecognizing {
     var finishing: Suspension<String>?
     private var inFlight = false
     var overlapped = false
+    var previewCancellations: [Bool] = []
+    var previewOffsets: [Int] = []
+    var previewSamples: [[Float]] = []
     func prepare(download: Bool) async throws {
         downloads.append(download)
         if let prepareError { throw prepareError }
@@ -521,10 +546,12 @@ private final class FakeSpeech: SpeechRecognizing {
         languages.append(language)
         if let beginning { try await beginning.wait() }
     }
-    func preview(_ samples: [Float]) async throws -> String? {
+    func preview(_ samples: [Float], startingAt offset: Int) async throws -> String? {
+        previewOffsets.append(offset)
+        previewSamples.append(samples)
         overlapped = overlapped || inFlight
         inFlight = true
-        defer { inFlight = false }
+        defer { inFlight = false; previewCancellations.append(Task.isCancelled) }
         if let previewError { throw previewError }
         if let previewing { return try await previewing.wait() }
         return "partial"

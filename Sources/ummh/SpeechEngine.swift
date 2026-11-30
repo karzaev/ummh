@@ -1,4 +1,5 @@
-// Streaming window and final-tail logic adapted from VoiceInk 1b04d42c.
+// Short-utterance VAD flow adapted from VoiceInk 1b04d42c.
+// Completed-window reuse follows FluidVoice; implemented on the pinned FluidAudio decoder.
 // GPL-3.0; provenance and original files are listed in NOTICE.md.
 import FluidAudio
 import Foundation
@@ -21,9 +22,9 @@ actor SpeechEngine {
     private var vad: VadManager?
     private var language: Language? = .russian
     private var decoderLayers = 2
-    private let agreement = WordAgreementEngine()
-    private var confirmedSegments = 0
-    private var lastPassCount = 0
+    private var buffered: BufferedAsrSession?
+    private var acceptedSamples = 0
+    private var replayFallback = false
     private var inFlight = false
     private let minimumSamples = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
 
@@ -55,86 +56,64 @@ actor SpeechEngine {
     }
 
     func begin(language code: String) throws {
-        guard manager != nil else { throw SpeechError.notReady }
+        guard let manager else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
         language = code == "auto" ? nil : Language(rawValue: code)
-        agreement.reset()
-        confirmedSegments = 0
-        lastPassCount = 0
+        buffered = BufferedAsrSession(manager: manager, language: language)
+        acceptedSamples = 0
+        replayFallback = false
     }
 
-    func preview(_ samples: [Float]) async throws -> String? {
-        guard let manager, let vad else { throw SpeechError.notReady }
+    func preview(_ samples: [Float], startingAt offset: Int) async throws -> String? {
+        guard manager != nil else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
-        guard samples.count >= minimumSamples, samples.count - lastPassCount >= minimumSamples else { return nil }
+        guard offset == acceptedSamples else { throw SpeechError.notReady }
         inFlight = true
         defer { inFlight = false }
-        let offset = tailOffset(samples.count)
-        let slice = Array(samples.dropFirst(offset))
-        guard slice.count >= minimumSamples else { return nil }
-        let segments = try await vad.segmentSpeech(slice)
-        try Task.checkCancellation()
-        var words: [TimedWord] = []
-        var textParts: [String] = []
-        var confidence: Float = 1
-        var hasUntimedText = false
-        for segment in segments {
+        acceptedSamples += samples.count
+        guard !replayFallback, let buffered else { return nil }
+        do {
+            try await buffered.append(samples, startingAt: offset)
+            guard acceptedSamples >= minimumSamples else { return nil }
+            return try await buffered.preview().text
+        } catch {
             try Task.checkCancellation()
-            let start = max(0, min(segment.startSample(sampleRate: 16_000), slice.count))
-            let end = max(start, min(segment.endSample(sampleRate: 16_000), slice.count))
-            guard end > start else { continue }
-            var audio = Array(slice[start..<end])
-            audio += [Float](repeating: 0, count: 16_000)
-            var state = TdtDecoderState.make(decoderLayers: decoderLayers)
-            let result = try await manager.transcribe(audio, decoderState: &state, language: language)
-            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { textParts.append(text) }
-            confidence = min(confidence, result.confidence)
-            if let timings = result.tokenTimings, !timings.isEmpty {
-                words += WordAgreementEngine.mergeTokensToWords(timings, timeOffset: Double(offset + start) / 16_000)
-            } else if !text.isEmpty { hasUntimedText = true }
+            // A failed cache is terminal. Preserve capture for one clean final batch pass.
+            replayFallback = true
+            self.buffered = nil
+            return nil
         }
-        lastPassCount = samples.count
-        guard !words.isEmpty, !hasUntimedText else {
-            let text = textParts.joined(separator: " ")
-            return text.isEmpty ? nil : [agreement.confirmedText, text].filter { !$0.isEmpty }.joined(separator: " ")
-        }
-        let result = agreement.processTranscriptionResult(words: words, resultConfidence: confidence)
-        if !result.newlyConfirmedText.isEmpty { confirmedSegments += 1 }
-        return result.fullText
     }
 
     func finish(_ samples: [Float], batchOnly: Bool = false) async throws -> String {
         guard let manager, let vad else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
         inFlight = true
-        defer { inFlight = false }
+        defer { inFlight = false; buffered = nil }
         try Task.checkCancellation()
-        // VoiceInk uses a clean full pass for short / insufficiently confirmed sessions.
-        let useConfirmedPrefix = !batchOnly && confirmedSegments >= 3
-        let offset = useConfirmedPrefix ? tailOffset(samples.count) : 0
-        let slice = Array(samples.dropFirst(offset))
-        let segments = try await vad.segmentSpeech(slice)
+        guard samples.count >= acceptedSamples else { throw SpeechError.notReady }
+        // Preserve the short-utterance VAD pass. Long sessions keep the current
+        // SDK's adaptive chunking, language filter, token merge and seam repair.
+        if !batchOnly, !replayFallback, samples.count > 240_000, let buffered {
+            do {
+                try await buffered.append(Array(samples.dropFirst(acceptedSamples)), startingAt: acceptedSamples)
+                return try await buffered.finish().text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch { try Task.checkCancellation() }
+        }
+        let segments = try await vad.segmentSpeech(samples)
         var speech: [Float] = []
         for segment in segments {
-            let start = max(0, min(segment.startSample(sampleRate: 16_000), slice.count))
-            let end = max(start, min(segment.endSample(sampleRate: 16_000), slice.count))
-            speech.append(contentsOf: slice[start..<end])
+            try Task.checkCancellation()
+            let start = max(0, min(segment.startSample(sampleRate: 16_000), samples.count))
+            let end = max(start, min(segment.endSample(sampleRate: 16_000), samples.count))
+            speech.append(contentsOf: samples[start..<end])
         }
-        try Task.checkCancellation()
-        let prefix = useConfirmedPrefix ? agreement.confirmedText : ""
-        guard !speech.isEmpty else { return prefix }
+        guard !speech.isEmpty else { return "" }
         if speech.count < minimumSamples { speech += [Float](repeating: 0, count: minimumSamples - speech.count) }
         speech += [Float](repeating: 0, count: 16_000)
         var state = TdtDecoderState.make(decoderLayers: decoderLayers)
         let result = try await manager.transcribe(speech, decoderState: &state, language: language)
         try Task.checkCancellation()
-        return [prefix, result.text.trimmingCharacters(in: .whitespacesAndNewlines)]
-            .filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    private func tailOffset(_ count: Int) -> Int {
-        let time = agreement.hypothesisStartTime > 0 ? agreement.hypothesisStartTime : agreement.confirmedEndTime
-        return max(0, min(count, Int(time * 16_000)))
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

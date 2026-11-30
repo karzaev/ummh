@@ -21,7 +21,8 @@ final class SessionController: ObservableObject {
     @Published var shortcutAvailable = false
     private var modelReady = false
     private var operation: Task<Void, Never>?
-    private var releaseSignal: AsyncThrowingStream<[Float], Error>.Continuation?
+    private var releaseSignal: AsyncThrowingStream<Void, Error>.Continuation?
+    private var previewDelay: Task<Void, Error>?
     private var sessionID = 0
     private var soundActive = false
     private var cancellationMessage: String?
@@ -84,15 +85,13 @@ final class SessionController: ObservableObject {
     func release() {
         if phase == .starting { cancel(); return }
         guard phase == .recording else { return }
-        checkAudioInput()
-        guard phase == .recording else { return }
         message = "Finishing transcription…"
         phase = .finishing
-        let samples = stopCapture()
-        let signal = releaseSignal
-        releaseSignal = nil
-        if capture.hasConversionFailure { signal?.finish(throwing: CaptureError.conversion) }
-        else { signal?.yield(samples); signal?.finish() }
+        capture.requestStop()
+        sleepPrevention.stop()
+        previewDelay?.cancel()
+        releaseSignal?.yield(())
+        releaseSignal?.finish()
     }
 
     func cancel(reason: String? = nil) {
@@ -101,23 +100,19 @@ final class SessionController: ObservableObject {
         message = reason ?? "Cancelling…"
         phase = .cancelling
         partialText = ""
-        stopCapture()
+        capture.requestStop()
+        sleepPrevention.stop()
         finishSound()
         operation?.cancel()
+        previewDelay?.cancel()
         releaseSignal?.finish()
         releaseSignal = nil
-    }
-
-    func checkAudioInput() {
-        guard phase == .recording || phase == .starting else { return }
-        do { try capture.validateInput() }
-        catch { cancel(reason: error.localizedDescription) }
     }
 
     private func runSession(_ id: Int, language: String, microphone: String, autoPaste: Bool, target: pid_t?) async {
         defer {
             if id == sessionID {
-                stopCapture()
+                capture.requestStop()
                 finishSound()
                 releaseSignal?.finish()
                 releaseSignal = nil
@@ -128,10 +123,10 @@ final class SessionController: ObservableObject {
             try await speech.begin(language: language)
             try Task.checkCancellation()
             sleepPrevention.start()
-            try capture.start(deviceUID: microphone)
+            try await capture.start(deviceUID: microphone)
             try await capture.waitUntilCapturing()
             try Task.checkCancellation()
-            let (releases, signal) = AsyncThrowingStream<[Float], Error>.makeStream()
+            let (releases, signal) = AsyncThrowingStream<Void, Error>.makeStream()
             releaseSignal = signal
             sound.start()
             soundActive = true
@@ -173,11 +168,12 @@ final class SessionController: ObservableObject {
         } catch {
             guard id == sessionID else { return }
             if Task.isCancelled || error is CancellationError {
+                _ = await stopCapture()
                 message = cancellationMessage ?? "Ready to dictate"
                 phase = .ready
                 return
             }
-            stopCapture()
+            _ = await stopCapture()
             finishSound()
             partialText = ""
             message = String(error.localizedDescription.prefix(200))
@@ -191,45 +187,59 @@ final class SessionController: ObservableObject {
         }
     }
 
-    private func record(until releases: AsyncThrowingStream<[Float], Error>) async throws -> [Float] {
-        defer { releaseSignal = nil }
-        return try await withThrowingTaskGroup(of: [Float]?.self) { group in
+    private func record(until releases: AsyncThrowingStream<Void, Error>) async throws -> [Float] {
+        defer { releaseSignal = nil; previewDelay = nil }
+        try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 do { try await self.streamPreview() }
                 catch { if !Task.isCancelled { throw error } }
-                return nil
             }
             group.addTask {
-                for try await samples in releases { return samples }
-                return nil
+                for try await _ in releases { break }
             }
-            var captured: [Float] = []
-            while let result = try await group.next() {
-                if let result { captured = result; group.cancelAll() }
-            }
-            try Task.checkCancellation()
-            return captured
+            do { while let _ = try await group.next() { } }
+            catch { group.cancelAll(); await MainActor.run { self.previewDelay?.cancel() }; throw error }
         }
+        try Task.checkCancellation()
+        do { try await capture.validateInput(recover: false) }
+        catch { cancel(reason: error.localizedDescription); throw CancellationError() }
+        let samples = await stopCapture()
+        if capture.hasConversionFailure { throw CaptureError.conversion }
+        return samples
     }
 
     private func streamPreview() async throws {
-        while !Task.isCancelled {
-            try await sleep(.seconds(1))
+        var offset = 0
+        while !Task.isCancelled, phase == .recording {
+            let delay = Task { try await self.sleep(.seconds(1)) }
+            previewDelay = delay
+            do { try await delay.value }
+            catch {
+                if phase == .finishing, !Task.isCancelled { return }
+                throw error
+            }
+            previewDelay = nil
             try Task.checkCancellation()
-            checkAudioInput()
+            guard phase == .recording else { return }
+            do { try await capture.validateInput(recover: true) }
+            catch { cancel(reason: error.localizedDescription); throw CancellationError() }
             try Task.checkCancellation()
+            guard phase == .recording else { return }
             if capture.hasConversionFailure { throw CaptureError.conversion }
-            let text = try await speech.preview(capture.snapshot())
+            let samples = capture.snapshot(from: offset)
+            guard !samples.isEmpty else { continue }
+            let text = try await speech.preview(samples, startingAt: offset)
+            offset += samples.count
             try Task.checkCancellation()
-            if let text { partialText = text }
+            if phase == .recording, let text { partialText = text }
         }
     }
 
     @discardableResult
-    private func stopCapture() -> [Float] {
-        let samples = capture.stop()
+    private func stopCapture() async -> [Float] {
+        capture.requestStop()
         sleepPrevention.stop()
-        return samples
+        return await capture.stop()
     }
 
     private func finishSound() {
