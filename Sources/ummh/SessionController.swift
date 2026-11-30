@@ -96,7 +96,7 @@ final class SessionController: ObservableObject {
     }
 
     func cancel(reason: String? = nil) {
-        guard phase.busy, phase != .cancelling else { return }
+        guard phase.busy || (phase == .copied && operation != nil), phase != .cancelling else { return }
         cancellationMessage = reason
         message = reason ?? "Cancelling…"
         phase = .cancelling
@@ -153,11 +153,17 @@ final class SessionController: ObservableObject {
             message = "Copied"
             phase = .copied
             if autoPaste {
-                let result = await delivery.paste(to: target, clipboardVersion: clipboardVersion) {
+                let result = await delivery.paste(text, to: target, clipboardVersion: clipboardVersion) {
                     id == self.sessionID && !Task.isCancelled
                 }
-                guard id == sessionID, !Task.isCancelled else { return }
-                message = result == .sent ? "Copied · paste shortcut sent" : "Copied · paste manually (permission, clipboard or focus changed)"
+                try Task.checkCancellation()
+                guard id == sessionID else { return }
+                switch result {
+                case .confirmed: message = "Copied · inserted"
+                case .unverified: message = "Copied · paste shortcut sent"
+                case .manual: message = "Copied · paste manually (permission, clipboard or focus changed)"
+                case .cancelled: return
+                }
             }
             try await sleep(.milliseconds(700))
             try Task.checkCancellation()

@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onDown = { [weak self] in self?.beginDictation() }
         hotkey.onUp = { [weak self] in self?.controller.release() }
         hotkey.onCancel = { [weak self] in self?.controller.cancel() }
+        hotkey.onAvailabilityChanged = { [weak self] available in self?.controller.shortcutAvailable = available }
+        AutoPaste.prepare()
         controller.shortcutAvailable = hotkey.start()
         settings.$shortcut.dropFirst().sink { [weak self] value in self?.hotkey.shortcut = value }.store(in: &subscriptions)
         settings.$showLiveText.dropFirst().sink { [weak self] _ in

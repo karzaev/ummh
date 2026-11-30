@@ -54,11 +54,39 @@ A nonempty final result is copied once. Optional paste checks Accessibility,
 the foreground app, released shortcut modifiers and the clipboard version
 before posting Command+V. Synthetic paste events are ignored by the shortcut
 monitor. The recording panel never takes keyboard focus.
-It opens on the display under the cursor and keeps that display until it closes.
+Command-V uses the current Command-layer keyboard mapping, cached at startup
+and refreshed when the input source changes. Before sending the shortcut,
+paste takes a focused-field snapshot with bounded Accessibility reads off the
+main thread. Secure input is excluded. It checks the same field after 150, 500
+and 2,000 ms, distinguishing confirmed insertion, a readable unchanged field,
+and insufficient evidence. Contradictory readable text cannot be overridden by
+a matching character count. Field values stay in memory and are never logged.
+User input, focus or clipboard changes invalidate verification. Cancellation
+also covers the pending paste after the transcript has been copied. Verification
+does not keep the panel visible or block the next recording. Paste does not
+restore focus, modify the field directly, restore the clipboard or retry.
+
+When macOS disables the event tap, the shortcut monitor cancels the held recording
+and attempts to re-enable the tap. If it remains disabled, it makes at most three
+recreation attempts after delays of 100, 300 and 900 ms. Stopping, suspending or
+reconfiguring the monitor invalidates pending recovery. Permission loss prevents
+recreation, and availability changes update the existing status. Recovery never
+replays a key press or starts a recording.
+
+The recording panel opens on the display under the cursor and keeps that display until it closes.
 If the display disappears, the panel selects an available display when macOS
 reports the change. The recording session continues if its microphone remains available.
 The menu is created once. Status text and the menu-bar image are updated only
 when their displayed values change; streaming text continues to refresh the panel.
+
+## Network boundary
+
+The application has no analytics SDK, installation identifier, event queue or
+telemetry endpoint. The transferred paste and shortcut helpers use Apple system
+frameworks without additional package dependencies. They do not use networking.
+FluidAudio's existing network paths download or repair model files from the model
+registry. Recognition and transcript delivery run locally. The About link opens
+the website only when clicked.
 
 ## Permissions and distribution
 

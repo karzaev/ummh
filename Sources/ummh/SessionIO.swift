@@ -33,7 +33,7 @@ extension SoundFeedback: RecordingFeedback {}
 protocol TranscriptDelivering {
     func targetPID() -> pid_t?
     func copy(_ text: String) throws -> Int
-    func paste(to target: pid_t?, clipboardVersion: Int, isCurrent: () -> Bool) async -> AutoPasteResult
+    func paste(_ text: String, to target: pid_t?, clipboardVersion: Int, isCurrent: @MainActor () -> Bool) async -> AutoPasteResult
 }
 
 enum DeliveryError: LocalizedError {
@@ -52,7 +52,7 @@ struct SystemTranscriptDelivery: TranscriptDelivering {
         return clipboard.changeCount
     }
 
-    func paste(to target: pid_t?, clipboardVersion: Int, isCurrent: () -> Bool) async -> AutoPasteResult {
-        await AutoPaste.send(to: target, clipboardVersion: clipboardVersion, isCurrent: isCurrent)
+    func paste(_ text: String, to target: pid_t?, clipboardVersion: Int, isCurrent: @MainActor () -> Bool) async -> AutoPasteResult {
+        await AutoPaste.send(text, to: target, clipboardVersion: clipboardVersion, isCurrent: isCurrent)
     }
 }

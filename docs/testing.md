@@ -22,6 +22,15 @@ file replacement, offline rejection before Core ML, and preservation of unmanage
 files. The joint-output test uses an already cached Parakeet v3 joint and skips
 when it is absent; it never downloads one.
 
+Paste tests use in-memory field snapshots. They cover late insertion, contradictory
+readable values, unchanged fields, unreadable samples, focus changes, cancellation
+during an AX read, UTF-16 selections and bounded editor search. Keyboard-layout
+tests read installed layouts without switching the input source or posting keys.
+Hotkey recovery tests use a controlled clock and fake tap operations to check
+successful re-enable, bounded recreation, permission loss and stale recovery.
+Session tests include Escape after copying but before paste, and a new recording
+while a previous verification is pending.
+
 For manual testing, use the packaged app and verify recording, release-to-copy,
 optional paste, Escape cancellation and another recording after cancellation.
 Microphone and Accessibility access are required. Check both the system-default
@@ -47,6 +56,14 @@ input and check cancellation without pasted text, then reconnect and start again
 Include different input and output sample rates, such as 44.1 kHz and 48 kHz.
 The system input/output settings must remain unchanged after these checks.
 
+For paste verification, check TextEdit and a browser text field. The result must
+stay on the clipboard after an unsuccessful paste. Check that a slow editor gets
+up to two seconds before an unchanged field is treated as a miss. No retry should
+occur. Change focus, copy another item, type or start another recording during
+verification; the old verification must not change the new session. Secure text
+fields must not receive automatic paste. Check Command-V in a nonstandard layout
+and return to the original layout afterwards.
+
 During a long recording, check `pmset -g assertions` for the `ummh recording`
 display-sleep assertion. It must disappear after release, Escape, a capture error
 or app termination. During streaming, the menu and menu-bar image should remain
@@ -69,6 +86,28 @@ dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav --batch
 Replay writes the supplied recording's transcript to standard output. It does not
 record audio or change the clipboard. Replay timings measure computation rather
 than live microphone latency.
+
+## Network verification
+
+Inspect transferred helpers and reachable dependencies for outbound requests,
+analytics initialization, installation IDs and queued events. Check package pins
+and the linked libraries in the Release app. Model download and repair are the
+existing network boundary; audit those paths separately from local recognition.
+
+With all models installed and networking enabled, observe the app process and
+any children during startup, five minutes of idle time, recording, cancellation,
+failure and paste. Use Instruments' Activity Monitor template with the Network
+Connections instrument. The Network template also enables HTTP Traffic, which
+can capture sensitive traffic from unrelated applications and is unsuitable here.
+Connection tables can still contain system-wide metadata when attached to one
+process. Resolve table references and filter rows by the target PID. Validate
+the observer with a separate known request. Store raw traces outside the
+repository; export no HTTP contents or unrelated process details.
+
+Repeat local dictation without network access. Offline success alone does not
+establish the absence of telemetry; use it alongside source review and connection
+observation. Record the tested scenarios and any unavailable checks. Do not
+publish transcripts, raw traces, signing details or local paths.
 
 ## FluidAudio dependency evaluations
 

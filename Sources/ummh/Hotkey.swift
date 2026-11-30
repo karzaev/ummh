@@ -4,19 +4,52 @@ import CoreGraphics
 // A small subset of VoiceInk's event-tap shortcut handling; see NOTICE.md.
 @MainActor
 final class HotkeyMonitor {
-    var shortcut = HoldShortcut()
-    var suspended = false { didSet { if suspended { interrupt() } } }
+    var shortcut = HoldShortcut() {
+        didSet {
+            guard shortcut != oldValue else { return }
+            interrupt()
+            recovery.cancel()
+            if running, !tapEnabled { recovery.recover() }
+        }
+    }
+    var suspended = false {
+        didSet {
+            if suspended { interrupt(); recovery.cancel() }
+            else if running, !tapEnabled { recovery.recover() }
+        }
+    }
     var onDown: (() -> Void)?
     var onUp: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onAvailabilityChanged: ((Bool) -> Void)?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var pressed = false
+    private var running = false
+    private var tapEnabled: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    private lazy var recovery = HotkeyRecovery(
+        permitted: { [weak self] in self?.running == true && self?.suspended == false && Permissions.accessibilityTrusted },
+        enable: { [weak self] in
+            guard let self, let tap else { return false }
+            CGEvent.tapEnable(tap: tap, enable: true)
+            return tapEnabled
+        },
+        recreate: { [weak self] in self?.installTap() ?? false },
+        availability: { [weak self] available in self?.onAvailabilityChanged?(available) }
+    )
 
     func start() -> Bool {
         stop()
         // Check the running code's permission, not the toggle for an older build.
         guard Permissions.accessibilityTrusted else { return false }
+        running = true
+        let available = installTap()
+        onAvailabilityChanged?(available)
+        return available
+    }
+
+    private func installTap() -> Bool {
+        removeTap()
         let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
@@ -32,15 +65,22 @@ final class HotkeyMonitor {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        return true
+        return tapEnabled
     }
 
     func stop() {
+        recovery.cancel()
+        running = false
+        removeTap()
+        pressed = false
+        onAvailabilityChanged?(false)
+    }
+
+    private func removeTap() {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
-        pressed = false
     }
 
     private func interrupt() {
@@ -52,7 +92,7 @@ final class HotkeyMonitor {
         guard event.getIntegerValueField(.eventSourceUserData) != AutoPaste.eventMarker else { return }
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             interrupt()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            recovery.recover()
             return
         }
         guard !suspended else { return }

@@ -281,6 +281,24 @@ final class SessionLifecycleTests: XCTestCase {
     }
 
     @MainActor
+    func testEscapeDuringPendingPasteCancelsDeliveryAndAllowsAnotherRecording() async {
+        let rig = Rig(autoPaste: true)
+        let paste = Suspension<Void>()
+        rig.delivery.pasting = paste
+        await rig.recording()
+        rig.controller.release()
+        await eventually { paste.waiting }
+        rig.controller.cancel()
+        XCTAssertEqual(rig.controller.phase, .cancelling)
+        paste.resume(())
+        await eventually { rig.controller.phase == .ready }
+        XCTAssertEqual(rig.delivery.posts, 0)
+        XCTAssertEqual(rig.delivery.clipboard, "final text")
+        await rig.recording()
+        await rig.cancel()
+    }
+
+    @MainActor
     func testCancelledRecognitionFailureDoesNotBecomeSessionError() async {
         let rig = Rig()
         let final = Suspension<String>()
@@ -320,6 +338,33 @@ final class SessionLifecycleTests: XCTestCase {
         await eventually { rig.delivery.posts == 1 }
         XCTAssertEqual(rig.delivery.copies, ["final text"])
         XCTAssertTrue(rig.controller.message.contains("paste shortcut sent"))
+        rig.clock.advance(.milliseconds(700))
+        await eventually { rig.controller.phase == .ready }
+    }
+
+    @MainActor
+    func testVerifiedPasteReportsInsertionAndPassesFinalTextToDelivery() async {
+        let rig = Rig(autoPaste: true)
+        rig.delivery.result = .confirmed
+        await rig.recording()
+        rig.controller.release()
+        await eventually { rig.delivery.posts == 1 }
+        XCTAssertEqual(rig.delivery.pastedTexts, ["final text"])
+        XCTAssertEqual(rig.controller.message, "Copied · inserted")
+        rig.clock.advance(.milliseconds(700))
+        await eventually { rig.controller.phase == .ready }
+    }
+
+    @MainActor
+    func testDefinitePasteFailureKeepsCopiedTextWithoutRetrying() async {
+        let rig = Rig(autoPaste: true)
+        rig.delivery.result = .manual
+        await rig.recording()
+        rig.controller.release()
+        await eventually { rig.delivery.posts == 1 }
+        XCTAssertEqual(rig.delivery.clipboard, "final text")
+        XCTAssertTrue(rig.controller.message.contains("paste manually"))
+        XCTAssertEqual(rig.delivery.attempts, 1)
         rig.clock.advance(.milliseconds(700))
         await eventually { rig.controller.phase == .ready }
     }
@@ -520,6 +565,8 @@ private final class FakeDelivery: TranscriptDelivering {
     var attempts = 0
     var pasting: Suspension<Void>?
     var copyError: Error?
+    var result: AutoPasteResult = .unverified
+    var pastedTexts: [String] = []
     func targetPID() -> pid_t? { 100 }
     func copy(_ text: String) throws -> Int {
         if let copyError { throw copyError }
@@ -528,13 +575,14 @@ private final class FakeDelivery: TranscriptDelivering {
         version += 1
         return version
     }
-    func paste(to target: pid_t?, clipboardVersion: Int, isCurrent: () -> Bool) async -> AutoPasteResult {
+    func paste(_ text: String, to target: pid_t?, clipboardVersion: Int, isCurrent: @MainActor () -> Bool) async -> AutoPasteResult {
         if let pasting { try? await pasting.wait() }
         attempts += 1
         guard isCurrent(), AutoPaste.mayPost(target: target, foreground: 100, ownPID: 200, trusted: true,
                                             clipboardVersion: clipboardVersion, currentClipboardVersion: version) else { return .manual }
         posts += 1
-        return .sent
+        pastedTexts.append(text)
+        return result
     }
 }
 

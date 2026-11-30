@@ -36,6 +36,24 @@ VoiceInk reference revision `1b04d42c`.
 `resources/sounds/start.mp3` and `finish.mp3` are VoiceInk's default
 `sound5.mp3` and `sound6.mp3`, used at volume 0.3.
 
+Selected paste helpers are adapted from **FluidVoice**, copyright its contributors,
+under GPL-3.0:
+https://github.com/altic-dev/FluidVoice/tree/e40db323da79b5b34f1cfcfb3890ec72e31a7344
+
+- `Sources/ummh/PasteVerifier.swift` adapts `PasteVerifier.swift` from
+  `Sources/Fluid/Services`, retaining bounded focused-field reads and three-way
+  delivery evidence. ummh adds a shared read deadline, cancellation checks,
+  secure-field exclusion and a guard against contradictory readable values.
+  Clipboard receipts, recovery history and logging helpers are not included.
+- `Sources/ummh/PasteKeyCodeResolver.swift` and `PasteKeyCodeCache.swift` adapt
+  the corresponding services for Command-V mapping and input-source changes.
+- `Sources/ummh/HotkeyRecovery.swift` follows the failed-reenable/recreate
+  approach in `GlobalHotkeyManager.swift`, with a three-attempt budget.
+  The existing VoiceInk-derived event-tap and hold-shortcut handling remains.
+
+FluidVoice's analytics, application services and private AI runtime are not used.
+The VoiceInk-derived components listed above remain in use.
+
 FluidAudio is an independently maintained dependency, pinned at
 `762baf6733ca0f0dbeb1ce335363fc75066bd2c9`:
 https://github.com/FluidInference/FluidAudio (Apache-2.0).
