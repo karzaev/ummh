@@ -90,6 +90,17 @@ also covers the pending paste after the transcript has been copied. Verification
 does not keep the panel visible or block the next recording. Paste does not
 restore focus, modify the field directly, restore the clipboard or retry.
 
+The keyboard event tap has its own worker thread and CFRunLoop, kept alive by a
+Mach port. Its callback snapshots only event type, key code, modifier flags,
+autorepeat and the synthetic-event marker, then immediately returns the original
+event. Ordered main-queue delivery keeps model preparation, permission checks
+and UI work out of the native callback. No characters or key history are stored
+or logged. Queued actions older than one second cancel the held state instead
+of starting a delayed recording; Escape and native tap-disable notifications remain eligible
+for cancellation and recovery. Stop, shortcut changes and suspension invalidate queued input.
+Native teardown runs on the callback loop and retains its context until the
+source has been retired. The run loop stops when its owner is released.
+
 When macOS disables the event tap, the shortcut monitor cancels the held recording
 and attempts to re-enable the tap. If it remains disabled, it makes at most three
 recreation attempts after delays of 100, 300 and 900 ms. Stopping, suspending or

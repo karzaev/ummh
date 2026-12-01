@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Service the keyboard event tap on a dedicated run loop. Deliver shortcut actions asynchronously in order, and discard stale or invalidated events instead of replaying delayed recording commands.
+
 - Reuse completed Parakeet windows on the pinned decoder, retaining adaptive boundaries and seam repair. Send new PCM only; keep VAD handling for short final results and a clean batch fallback.
 - Drain an active preview on key release while keeping Escape cancellation separate. Remove the obsolete word-agreement prefix freezer.
 - Move AUHAL lifecycle operations off the main thread. Serialize cancellation and retirement, bound startup retries and route recovery, and preserve captured PCM across a successful restart.

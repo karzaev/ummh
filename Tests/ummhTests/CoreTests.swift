@@ -70,6 +70,39 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(actions, ["start", "cancel"])
     }
 
+    @MainActor
+    func testDelayedUnrelatedInputDoesNotCancelAfterRelease() {
+        let monitor = HotkeyMonitor()
+        var actions: [String] = []
+        monitor.onDown = { actions.append("start") }
+        monitor.onUp = { actions.append("finish") }
+        monitor.onCancel = { actions.append("cancel") }
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 54, keyDown: true)!
+        event.flags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+        monitor.handle(.flagsChanged, event)
+        event.flags = []
+        monitor.handle(.flagsChanged, event)
+        monitor.discardDelayedHold()
+        XCTAssertEqual(actions, ["start", "finish"])
+    }
+
+    @MainActor
+    func testDelayedHoldCancelsOnceAndCannotFinishOnLateRelease() {
+        let monitor = HotkeyMonitor()
+        var actions: [String] = []
+        monitor.onDown = { actions.append("start") }
+        monitor.onUp = { actions.append("finish") }
+        monitor.onCancel = { actions.append("cancel") }
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 54, keyDown: true)!
+        event.flags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+        monitor.handle(.flagsChanged, event)
+        monitor.discardDelayedHold()
+        monitor.discardDelayedHold()
+        event.flags = []
+        monitor.handle(.flagsChanged, event)
+        XCTAssertEqual(actions, ["start", "cancel"])
+    }
+
     func testRightAndLeftCommandAreDistinguished() {
         let leftOnly = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x8)
         XCTAssertFalse(HotkeyMonitor.modifierIsDown(54, flags: leftOnly))

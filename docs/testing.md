@@ -32,6 +32,12 @@ during an AX read, UTF-16 selections and bounded editor search. Keyboard-layout
 tests read installed layouts without switching the input source or posting keys.
 Hotkey recovery tests use a controlled clock and fake tap operations to check
 successful re-enable, bounded recreation, permission loss and stale recovery.
+Keyboard-loop tests block the main thread while checking that the worker loop
+still responds and queues delivery without waiting for UI processing. They cover
+ordered press/release snapshots, tap invalidation, reconfiguration, expiry of
+queued input, delayed recovery notifications and exclusion of synthetic paste
+from both recording and cancellation. These tests install no global event tap
+and post no keyboard events.
 Session tests include Escape after copying but before paste, and a new recording
 while a previous verification is pending.
 

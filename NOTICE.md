@@ -46,6 +46,12 @@ https://github.com/altic-dev/FluidVoice/tree/e40db323da79b5b34f1cfcfb3890ec72e31
   Clipboard receipts, recovery history and logging helpers are not included.
 - `Sources/ummh/PasteKeyCodeResolver.swift` and `PasteKeyCodeCache.swift` adapt
   the corresponding services for Command-V mapping and input-source changes.
+- `Sources/ummh/HotkeyEventLoop.swift` adapts dedicated keyboard run-loop ownership
+  from `GlobalHotkeyManager.swift`, including its `keyboardTapRunLoopStartingIfNeeded`
+  and native-source teardown. ummh returns keyboard events unchanged and delivers
+  immutable shortcut-field snapshots asynchronously to the main actor. It adds
+  invalidation and expiry guards for queued events. Clipboard audits, key logging
+  and application-specific interception are not included.
 - `Sources/ummh/HotkeyRecovery.swift` follows the failed-reenable/recreate
   approach in `GlobalHotkeyManager.swift`, with a three-attempt budget.
   The existing VoiceInk-derived event-tap and hold-shortcut handling remains.

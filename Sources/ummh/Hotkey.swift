@@ -7,6 +7,7 @@ final class HotkeyMonitor {
     var shortcut = HoldShortcut() {
         didSet {
             guard shortcut != oldValue else { return }
+            tap?.discardPending()
             interrupt()
             recovery.cancel()
             if running, !tapEnabled { recovery.recover() }
@@ -14,6 +15,7 @@ final class HotkeyMonitor {
     }
     var suspended = false {
         didSet {
+            tap?.discardPending()
             if suspended { interrupt(); recovery.cancel() }
             else if running, !tapEnabled { recovery.recover() }
         }
@@ -22,16 +24,15 @@ final class HotkeyMonitor {
     var onUp: (() -> Void)?
     var onCancel: (() -> Void)?
     var onAvailabilityChanged: ((Bool) -> Void)?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tap: HotkeyEventTap?
     private var pressed = false
     private var running = false
-    private var tapEnabled: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    private var tapEnabled: Bool { tap?.enabled ?? false }
     private lazy var recovery = HotkeyRecovery(
         permitted: { [weak self] in self?.running == true && self?.suspended == false && Permissions.accessibilityTrusted },
         enable: { [weak self] in
             guard let self, let tap else { return false }
-            CGEvent.tapEnable(tap: tap, enable: true)
+            tap.enable()
             return tapEnabled
         },
         recreate: { [weak self] in self?.installTap() ?? false },
@@ -50,21 +51,8 @@ final class HotkeyMonitor {
 
     private func installTap() -> Bool {
         removeTap()
-        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
-        let callback: CGEventTapCallBack = { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
-            let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.handle(type, event) }
-            return Unmanaged.passUnretained(event)
-        }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .defaultTap, eventsOfInterest: mask, callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else { return false }
-        self.tap = tap
-        self.source = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        tap = HotkeyEventTap(cancel: { [weak self] in self?.discardDelayedHold() },
+                             deliver: { [weak self] input in self?.handle(input) })
         return tapEnabled
     }
 
@@ -76,43 +64,46 @@ final class HotkeyMonitor {
         onAvailabilityChanged?(false)
     }
 
-    private func removeTap() {
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        if let tap { CFMachPortInvalidate(tap) }
-        source = nil
-        tap = nil
-    }
+    private func removeTap() { tap = nil }
 
     private func interrupt() {
         pressed = false
         onCancel?()
     }
 
-    func handle(_ type: CGEventType, _ event: CGEvent) {
-        guard event.getIntegerValueField(.eventSourceUserData) != AutoPaste.eventMarker else { return }
+    func discardDelayedHold() {
+        guard pressed else { return }
+        interrupt()
+    }
+
+    func handle(_ type: CGEventType, _ event: CGEvent) { handle(HotkeyInput(type, event)) }
+
+    private func handle(_ input: HotkeyInput) {
+        guard input.source != AutoPaste.eventMarker else { return }
+        let type = input.type
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             interrupt()
             recovery.recover()
             return
         }
         guard !suspended else { return }
-        let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let code = input.code
         if type == .keyDown, code == 53 { interrupt(); return }
         if shortcut.modifierOnly {
             if type == .keyDown, pressed { interrupt(); return } // Command+C must not become dictation.
             guard type == .flagsChanged else { return }
             guard code == shortcut.keyCode else {
-                if pressed, !shortcut.matches(event.flags) { interrupt() }
+                if pressed, !shortcut.matches(input.flags) { interrupt() }
                 return
             }
-            let down = Self.modifierIsDown(code, flags: event.flags)
-            if down, !pressed, shortcut.matches(event.flags) { pressed = true; onDown?() }
+            let down = Self.modifierIsDown(code, flags: input.flags)
+            if down, !pressed, shortcut.matches(input.flags) { pressed = true; onDown?() }
             else if !down, pressed { pressed = false; onUp?() }
         } else {
-            if type == .flagsChanged, pressed, !shortcut.matches(event.flags) { interrupt(); return }
+            if type == .flagsChanged, pressed, !shortcut.matches(input.flags) { interrupt(); return }
             guard code == shortcut.keyCode else { return }
-            if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
-               !pressed, shortcut.matches(event.flags) { pressed = true; onDown?() }
+            if type == .keyDown, !input.autorepeat,
+               !pressed, shortcut.matches(input.flags) { pressed = true; onDown?() }
             else if type == .keyUp, pressed { pressed = false; onUp?() }
         }
     }
