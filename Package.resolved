@@ -1,12 +1,21 @@
 {
-  "originHash" : "2d12d1a957dd925c059a9e05831bc6d23c6a8a79701f056913a3294549d8d5b3",
+  "originHash" : "d6d2dac51277e40c2808736c313cc72a5c0e1ed9f62e5459668fca3f2eca4b3d",
   "pins" : [
     {
       "identity" : "fluidaudio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/FluidInference/FluidAudio.git",
       "state" : {
-        "revision" : "762baf6733ca0f0dbeb1ce335363fc75066bd2c9"
+        "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
+        "version" : "0.18.7"
+      }
+    },
+    {
+      "identity" : "transcribe-cpp-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Beingpax/Transcribe-cpp-swift.git",
+      "state" : {
+        "revision" : "c959ad39cf4e5a40bdcf56f1d53c7615f828b59d"
       }
     }
   ],

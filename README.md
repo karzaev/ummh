@@ -12,13 +12,17 @@ Enable **Paste automatically** to insert it into the active app. **Escape** canc
 Paste checks the focused field when it can. The result stays on the clipboard
 if insertion fails or cannot be confirmed; ummh never retries automatically.
 
-A small waveform panel shows recording and processing. Live transcription is
-optional. You can change the shortcut, microphone and language in Settings:
-Russian, English or automatic detection.
+Choose the shortcut, microphone and language in Settings. Builds from source
+also include a speech-model picker and decoder hints.
+Parakeet TDT v3 is the default and supports live text. The experimental GigaAM
+Multilingual v2 shows the transcript after release.
 
-Recognition runs on your Mac with Parakeet TDT v3 through FluidAudio. ummh
-doesn't upload audio or transcripts. Models need an initial download.
-No saved recordings or transcript history.
+**Use on-screen terms as hints** lets Parakeet use visible text from the active
+window for one recording. It is off by default and can increase the time to
+finish a long dictation.
+
+Recognition and hints are processed on your Mac. Models need an initial
+download. No saved recordings or transcript history.
 
 On first launch, allow **Microphone** and **Accessibility** access, download the
 model if prompted, and wait for **Ready to dictate**.
@@ -45,7 +49,8 @@ open dist/ummh.app
 ## Credits
 
 Built with Swift, SwiftUI, AppKit and
-[FluidAudio](https://github.com/FluidInference/FluidAudio).
+[FluidAudio](https://github.com/FluidInference/FluidAudio) and
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
 Microphone capture, short-utterance processing, recording UI and sounds come from
 [VoiceInk](https://github.com/Beingpax/VoiceInk).
 Window reuse, microphone recovery, paste verification, keyboard-layout handling

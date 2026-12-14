@@ -6,11 +6,15 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "ummh", targets: ["ummh"])],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git",
-                 revision: "762baf6733ca0f0dbeb1ce335363fc75066bd2c9", traits: [])
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.7", traits: []),
+        .package(url: "https://github.com/Beingpax/Transcribe-cpp-swift.git",
+                 revision: "c959ad39cf4e5a40bdcf56f1d53c7615f828b59d")
     ],
     targets: [
-        .executableTarget(name: "ummh", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
+        .executableTarget(name: "ummh", dependencies: [
+            .product(name: "FluidAudio", package: "FluidAudio"),
+            .product(name: "TranscribeCpp", package: "Transcribe-cpp-swift")
+        ]),
         .testTarget(name: "ummhTests", dependencies: ["ummh"])
     ],
     swiftLanguageModes: [.v5]

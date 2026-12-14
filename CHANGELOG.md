@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Select Parakeet TDT v3 or experimental GigaAM Multilingual v2 in Settings.
+  GigaAM returns text on release and splits long recordings near quiet boundaries.
+- Add opt-in, per-recording Parakeet hints from visible text in the active app.
+- Use FluidAudio 0.18.7 for upstream window reuse, seam repair and decoder hints.
+  This replaces the earlier dependency patch.
+- Verified 101 automated tests, with the opt-in decoder parity suite skipped.
+  Offline replays exercised both models, decoder hints and long dictation.
+  The signed app loaded GigaAM from its embedded framework.
+
 - Service the keyboard event tap on a dedicated run loop. Deliver shortcut actions asynchronously in order, and discard stale or invalidated events instead of replaying delayed recording commands.
 
 - Reuse completed Parakeet windows on the pinned decoder, retaining adaptive boundaries and seam repair. Send new PCM only; keep VAD handling for short final results and a clean batch fallback.
@@ -11,7 +20,7 @@
 - Verify optional paste against the focused text field, retaining clipboard output when delivery fails or remains unverified. Respect Command-layer keyboard layouts and exclude secure input. Never retry insertion automatically.
 - Cancel pending paste on Escape, including after copying the transcript. Ignore stale verification results when another session starts or focus, clipboard contents or user input changes.
 - Recover disabled hotkeys with a checked re-enable and at most three delayed recreation attempts. Report actual availability and invalidate recovery on stop, suspension, reconfiguration or permission loss.
-- Adapt standalone FluidVoice helpers without its analytics or application services. Keep the existing FluidAudio revision, streaming recognition and VoiceInk-derived microphone capture.
+- Adapt standalone FluidVoice helpers without its analytics or application services. Retain streaming recognition and VoiceInk-derived microphone capture.
 - Automated validation covers cached/full decoder parity on local recordings, delta PCM, safe hardware retirement and recovery, release versus Escape, paste evidence, keyboard layouts and hotkey recovery. Hardware-specific recording checks remain part of the manual test procedure.
 - Source and dependency review found no transferred telemetry. Connection tracing found no app-owned connections with installed models; a positive control was detected, and replay with all process networking denied produced the same transcript.
 - Backport FluidAudio's v3 joint output backings and compiled-model cache validation while retaining the pinned SDK revision. Repair incomplete caches before loading and replace managed files with a mismatched published size.

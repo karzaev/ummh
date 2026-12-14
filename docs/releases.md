@@ -7,8 +7,8 @@ Open the DMG and drag ummh into Applications. The build is ad-hoc signed and is
 not notarized by Apple. macOS may require explicit first-launch approval; see
 [Apple's guidance](https://support.apple.com/en-gb/102445).
 
-Models download on first use and are not included in the DMG. Microphone and
-Accessibility access are requested by the app.
+Speech weights download separately from the DMG. For builds with model selection,
+only the chosen model is prepared. The app asks for Microphone and Accessibility access.
 
 ## Packaging
 
@@ -17,6 +17,7 @@ Accessibility access are requested by the app.
 ./scripts/package-preview.sh
 ```
 
+The local build embeds the transcribe.cpp framework. The weights remain a separate download.
 The packaging script copies the local app, strips debug symbols, replaces the
 copy's signing identity with an ad-hoc signature and creates a DMG plus SHA-256.
 It does not change the local app, its signature or existing permissions.

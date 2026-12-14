@@ -119,7 +119,7 @@ enum PasteVerifier {
         ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
     }
 
-    private nonisolated static func read(_ parent: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> CFTypeRef? {
+    nonisolated static func read(_ parent: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> CFTypeRef? {
         let remaining = deadline - ProcessInfo.processInfo.systemUptime
         guard remaining > 0 else { return nil }
         AXUIElementSetMessagingTimeout(parent, Float(min(0.025, remaining)))
@@ -128,7 +128,7 @@ enum PasteVerifier {
         return value
     }
 
-    private nonisolated static func element(_ parent: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> AXUIElement? {
+    nonisolated static func element(_ parent: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> AXUIElement? {
         guard let value = read(parent, attribute, deadline: deadline), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return unsafeBitCast(value, to: AXUIElement.self)
     }
@@ -251,7 +251,7 @@ enum PasteVerifier {
         return haystack.components(separatedBy: needle).count - 1
     }
 
-    private nonisolated static func string(_ element: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> String? {
+    nonisolated static func string(_ element: AXUIElement, _ attribute: CFString, deadline: TimeInterval) -> String? {
         read(element, attribute, deadline: deadline) as? String
     }
 

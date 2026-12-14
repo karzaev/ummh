@@ -1,5 +1,5 @@
 // Short-utterance VAD flow adapted from VoiceInk 1b04d42c.
-// Completed-window reuse follows FluidVoice; implemented on the pinned FluidAudio decoder.
+// Completed-window reuse uses FluidAudio’s recording-scoped BatchWindowReuseContext.
 // GPL-3.0; provenance and original files are listed in NOTICE.md.
 import FluidAudio
 import Foundation
@@ -9,7 +9,7 @@ enum SpeechError: LocalizedError {
     case missingModel, notReady, busy
     var errorDescription: String? {
         switch self {
-        case .missingModel: return "Download Parakeet TDT v3 to prepare dictation."
+        case .missingModel: return "Download the selected model to prepare dictation."
         case .notReady: return "The speech model is not ready."
         case .busy: return "The speech engine is still finishing the previous operation."
         }
@@ -19,10 +19,13 @@ enum SpeechError: LocalizedError {
 actor SpeechEngine {
     private let logger = Logger(subsystem: "xyz.karzaev.ummh", category: "model")
     private var manager: AsrManager?
+    private var gigaAM: GigaAM?
+    private var model: SpeechModel?
+    private var gigaLanguage = "auto"
     private var vad: VadManager?
     private var language: Language? = .russian
     private var decoderLayers = 2
-    private var buffered: BufferedAsrSession?
+    private var buffered: BufferedParakeet?
     private var acceptedSamples = 0
     private var replayFallback = false
     private var inFlight = false
@@ -32,11 +35,21 @@ actor SpeechEngine {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
     }
 
-    func prepare(download: Bool) async throws {
+    func prepare(model requested: SpeechModel = .parakeet, download: Bool) async throws {
         guard !inFlight else { throw SpeechError.busy }
         inFlight = true
         defer { inFlight = false }
-        guard manager == nil else { return }
+        guard model != requested else { return }
+        model = nil
+        buffered = nil
+        manager = nil
+        gigaAM = nil
+        if requested == .gigaAM {
+            gigaAM = try await GigaAM.prepare(download: download)
+            if vad == nil { vad = try await VadManager(config: VadConfig(defaultThreshold: 0.7)) }
+            model = requested
+            return
+        }
         var directory = AsrModels.defaultCacheDirectory(for: .v3)
         if !Self.modelExists {
             guard download else { throw SpeechError.missingModel }
@@ -47,24 +60,32 @@ actor SpeechEngine {
         logger.notice("Parakeet models loaded")
         let loaded = AsrManager(config: .default, models: models)
         // Load VAD before exposing readiness, never in the first microphone callback.
-        let loadedVAD = try await VadManager(config: VadConfig(defaultThreshold: 0.7))
+        if vad == nil { vad = try await VadManager(config: VadConfig(defaultThreshold: 0.7)) }
         logger.notice("VAD loaded")
         decoderLayers = await loaded.decoderLayerCount
         manager = loaded
-        vad = loadedVAD
+        model = requested
         logger.notice("Speech engine ready")
     }
 
-    func begin(language code: String) throws {
-        guard let manager else { throw SpeechError.notReady }
+    func begin(language code: String, hints: [String] = []) async throws {
+        guard model != nil else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
-        language = code == "auto" ? nil : Language(rawValue: code)
-        buffered = BufferedAsrSession(manager: manager, language: language)
+        inFlight = true
+        defer { inFlight = false }
+        if let manager {
+            language = code == "auto" ? nil : Language(rawValue: code)
+            await manager.setCustomVocabulary(hints.map { CustomVocabularyTerm(text: $0) })
+            buffered = BufferedParakeet(manager: manager, language: language)
+        } else {
+            gigaLanguage = ["ru", "en"].contains(code) ? code : "auto"
+        }
         acceptedSamples = 0
         replayFallback = false
     }
 
     func preview(_ samples: [Float], startingAt offset: Int) async throws -> String? {
+        if model == .gigaAM { return nil }
         guard manager != nil else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
         guard offset == acceptedSamples else { throw SpeechError.notReady }
@@ -86,12 +107,17 @@ actor SpeechEngine {
     }
 
     func finish(_ samples: [Float], batchOnly: Bool = false) async throws -> String {
-        guard let manager, let vad else { throw SpeechError.notReady }
+        guard let vad, model != nil else { throw SpeechError.notReady }
         guard !inFlight else { throw SpeechError.busy }
         inFlight = true
         defer { inFlight = false; buffered = nil }
         try Task.checkCancellation()
         guard samples.count >= acceptedSamples else { throw SpeechError.notReady }
+        if let gigaAM {
+            guard samples.count >= minimumSamples, !(try await vad.segmentSpeech(samples)).isEmpty else { return "" }
+            return try await gigaAM.transcribe(samples, language: gigaLanguage)
+        }
+        guard let manager else { throw SpeechError.notReady }
         // Preserve the short-utterance VAD pass. Long sessions keep the current
         // SDK's adaptive chunking, language filter, token merge and seam repair.
         if !batchOnly, !replayFallback, samples.count > 240_000, let buffered {
@@ -115,5 +141,58 @@ actor SpeechEngine {
         let result = try await manager.transcribe(speech, decoderState: &state, language: language)
         try Task.checkCancellation()
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+
+// Retain the checked delta-PCM boundary around the upstream batch-window cache.
+actor BufferedParakeet {
+    private let manager: AsrManager
+    private let language: Language?
+    private let cache = BatchWindowReuseContext()
+    private var audio: [Float] = []
+    private var lastResult: ASRResult?
+    private var busy = false
+    private var closed = false
+
+    init(manager: AsrManager, language: Language? = nil) {
+        self.manager = manager
+        self.language = language
+    }
+
+    var acceptedSampleCount: Int { audio.count }
+    var cachedWindowCount: Int { get async { await cache.statistics().entries } }
+
+    func append(_ samples: [Float], startingAt offset: Int) throws {
+        guard !busy, !closed, offset == audio.count else { throw SpeechError.notReady }
+        guard !samples.isEmpty else { return }
+        audio.append(contentsOf: samples)
+        lastResult = nil
+    }
+
+    func preview() async throws -> ASRResult {
+        guard !busy, !closed else { throw SpeechError.busy }
+        guard audio.count >= ASRConstants.minimumRequiredSamples(forSampleRate: 16_000) else {
+            throw ASRError.invalidAudioData
+        }
+        if let lastResult { return lastResult }
+        busy = true
+        defer { busy = false }
+        do {
+            var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+            let result = try await manager.transcribe(audio, decoderState: &state, language: language, reuse: cache)
+            try Task.checkCancellation()
+            lastResult = result
+            return result
+        } catch {
+            closed = true
+            throw error
+        }
+    }
+
+    func finish() async throws -> ASRResult {
+        let result = try await preview()
+        closed = true
+        return result
     }
 }

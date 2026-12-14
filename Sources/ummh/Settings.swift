@@ -13,9 +13,25 @@ struct HoldShortcut: Codable, Equatable {
     }
 }
 
+enum SpeechModel: String, CaseIterable {
+    case parakeet
+    case gigaAM = "gigaam"
+
+    var title: String {
+        switch self {
+        case .parakeet: return "Parakeet TDT v3"
+        case .gigaAM: return "GigaAM Multilingual v2"
+        }
+    }
+
+    var supportsLiveText: Bool { self == .parakeet }
+}
+
 @MainActor
 final class Settings: ObservableObject {
     private let defaults: UserDefaults
+    @Published var model: SpeechModel { didSet { defaults.set(model.rawValue, forKey: "speechModel") } }
+    @Published var decoderHints: Bool { didSet { defaults.set(decoderHints, forKey: "decoderHints") } }
     @Published var showLiveText: Bool { didSet { defaults.set(showLiveText, forKey: "showLiveText") } }
     @Published var language: String { didSet { defaults.set(language, forKey: "language") } }
     @Published var microphoneUID: String { didSet { defaults.set(microphoneUID, forKey: "microphoneUID") } }
@@ -26,6 +42,8 @@ final class Settings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        model = defaults.string(forKey: "speechModel").flatMap(SpeechModel.init(rawValue:)) ?? .parakeet
+        decoderHints = defaults.bool(forKey: "decoderHints")
         showLiveText = defaults.bool(forKey: "showLiveText")
         language = defaults.string(forKey: "language") ?? "ru"
         microphoneUID = defaults.string(forKey: "microphoneUID") ?? ""

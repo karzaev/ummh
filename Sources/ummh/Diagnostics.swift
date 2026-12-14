@@ -9,7 +9,7 @@ import SwiftUI
 enum Diagnostics {
     static func run(_ arguments: [String]) async -> Int32 {
         if arguments == ["--help"] {
-            print("ummh\n  --replay FILE [--batch] [--language ru|en|auto]\n  --render-preview DIRECTORY")
+            print("ummh\n  --replay FILE [--batch] [--language ru|en|auto] [--model parakeet|gigaam] [--hint TERM]\n  --render-preview DIRECTORY")
             return 0
         }
         do {
@@ -24,12 +24,23 @@ enum Diagnostics {
             let audio = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: arguments[1]))
             let languageIndex = arguments.firstIndex(of: "--language")
             let language = languageIndex.flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? "ru"
-            let batch = arguments.contains("--batch")
+            let modelIndex = arguments.firstIndex(of: "--model")
+            let model = modelIndex.flatMap { arguments.indices.contains($0 + 1) ? SpeechModel(rawValue: arguments[$0 + 1]) : nil }
+            if modelIndex != nil, model == nil {
+                fputs("Use --model parakeet or --model gigaam.\n", stderr)
+                return 2
+            }
+            let selectedModel = model ?? .parakeet
+            let hints = arguments.indices.compactMap { index in
+                arguments[index] == "--hint" && arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+            }
+            ModelHub.offlineMode = true
+            let batch = arguments.contains("--batch") || !selectedModel.supportsLiveText
             let engine = SpeechEngine()
             let start = Date()
-            try await engine.prepare(download: false)
+            try await engine.prepare(model: selectedModel, download: false)
             let loaded = Date()
-            try await engine.begin(language: language)
+            try await engine.begin(language: language, hints: hints)
             var firstPartial: Double?
             let transcriptionStart = Date()
             if !batch {
@@ -41,7 +52,7 @@ enum Diagnostics {
             let stopped = Date()
             let text = try await engine.finish(audio, batchOnly: batch)
             let result: [String: Any] = [
-                "mode": batch ? "batch" : "buffered-replay", "language": language,
+                "mode": batch ? "batch" : "buffered-replay", "language": language, "model": selectedModel.rawValue,
                 "audioSeconds": Double(audio.count) / 16_000,
                 "loadSeconds": loaded.timeIntervalSince(start),
                 "decodeSeconds": Date().timeIntervalSince(transcriptionStart),

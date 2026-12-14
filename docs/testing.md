@@ -19,8 +19,7 @@ converter flush, oversized callbacks and render failures.
 They use isolated settings and fake I/O; they do not record the microphone,
 download models or post keyboard events.
 
-The test script resolves the pinned dependency and verifies `patches/fluidaudio.patch`
-before compiling. The cache regressions use temporary directories and a stub HTTP
+The test script resolves the versions in `Package.resolved` before compiling. The cache regressions use temporary directories and a stub HTTP
 response. They cover missing programs and weights, truncated programs, wrong-size
 file replacement, offline rejection before Core ML, and preservation of unmanaged
 files. The joint-output test uses an already cached Parakeet v3 joint and skips
@@ -94,7 +93,8 @@ File replay is available for recognition diagnostics:
 
 ```sh
 dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav
-dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav --batch
+dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav --model gigaam
+dist/ummh.app/Contents/MacOS/ummh --replay /path/to/sample.wav --language auto --hint "pull request"
 ```
 
 Replay writes the supplied recording's transcript to standard output. It does not
@@ -102,6 +102,13 @@ record audio or change the clipboard. Close diagnostic replay processes before
 launching the GUI: they share its bundle identifier and may be treated as another
 running instance. Replay timings measure computation rather
 than live microphone latency.
+
+Switch to GigaAM in Settings, download it if prompted and record a phrase.
+Verify that its transcript appears on release. Switch back to Parakeet,
+enable live text, and record again. Check Escape and a fresh recording on
+both models. With hints enabled, try a visible technical term in an active
+window. Check that a new recording in another window gets fresh terms.
+Replay without process networking after the models are installed.
 
 ## Network verification
 

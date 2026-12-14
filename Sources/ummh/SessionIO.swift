@@ -15,8 +15,8 @@ protocol AudioCapturing: AnyObject {
 extension AudioCapture: AudioCapturing {}
 
 protocol SpeechRecognizing: Sendable {
-    func prepare(download: Bool) async throws
-    func begin(language: String) async throws
+    func prepare(model: SpeechModel, download: Bool) async throws
+    func begin(language: String, hints: [String]) async throws
     func preview(_ samples: [Float], startingAt offset: Int) async throws -> String?
     func finish(_ samples: [Float], batchOnly: Bool) async throws -> String
 }

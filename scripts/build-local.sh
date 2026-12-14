@@ -17,14 +17,18 @@ if pgrep -f "^$APP/Contents/MacOS/ummh$" >/dev/null; then
     exit 1
 fi
 if [[ -d "$APP" ]]; then chmod -R u+w "$APP"; fi
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN_DIR/ummh" "$APP/Contents/MacOS/ummh"
+ditto "$BIN_DIR/CTranscribe.framework" "$APP/Contents/Frameworks/CTranscribe.framework"
+install_name_tool -add_rpath '@executable_path/../Frameworks' "$APP/Contents/MacOS/ummh"
 cp resources/Info.plist "$APP/Contents/Info.plist"
 cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 ditto resources/sounds "$APP/Contents/Resources/sounds"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp LICENSE NOTICE.md "$APP/Contents/Resources/Licenses/"
 cp .build/checkouts/FluidAudio/LICENSE "$APP/Contents/Resources/Licenses/FluidAudio-LICENSE"
+cp .build/checkouts/Transcribe-cpp-swift/LICENSE "$APP/Contents/Resources/Licenses/TranscribeCpp-LICENSE"
+cp .build/checkouts/Transcribe-cpp-swift/THIRD-PARTY-LICENSES.md "$APP/Contents/Resources/Licenses/TranscribeCpp-ThirdParty.md"
 ditto .build/checkouts/FluidAudio/ThirdPartyLicenses "$APP/Contents/Resources/Licenses/FluidAudio"
 for bundle in "$BIN_DIR"/*.bundle; do
     [[ -d "$bundle" ]] || continue

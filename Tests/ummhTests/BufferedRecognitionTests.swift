@@ -1,35 +1,40 @@
 import XCTest
 @testable import FluidAudio
+@testable import ummh
 
 final class BufferedRecognitionTests: XCTestCase {
     func testWindowGeometryChangesInvalidateCachedInference() async {
-        let cache = AsrWindowCache()
-        let original = AsrWindowCache.Key(start: 0, end: 239360, context: 0, emitAfter: nil)
-        await cache.store([(token: 1, timestamp: 0, confidence: 1, duration: 1)], for: original)
+        let cache = BatchWindowReuseCache(maximumEntries: 1)
+        let model = NSObject()
+        func key(start: Int = 0, samples: [Float] = [1, 2], context: Int = 0, emitAfter: Int? = nil) -> BatchWindowReuseCache.Key {
+            .init(model: ObjectIdentifier(model), samples: samples, contextSamples: context, chunkStart: start,
+                  isLastChunk: false, flushPendingTokens: nil, maxModelSamples: 240_000, language: nil,
+                  emitTokensAfterFrame: emitAfter, initialTimeIndex: nil)
+        }
+        let window = BatchWindowReuseCache.Value(tokens: [1], timestamps: [0], confidences: [1], durations: [1])
+        let original = key()
+        await cache.store(window, for: original)
         let same = await cache.value(for: original)
-        XCTAssertEqual(same?.first?.token, 1)
-        for changed in [AsrWindowCache.Key(start: 1280, end: 239360, context: 0, emitAfter: nil),
-                        AsrWindowCache.Key(start: 0, end: 238080, context: 0, emitAfter: nil),
-                        AsrWindowCache.Key(start: 0, end: 239360, context: 1280, emitAfter: nil),
-                        AsrWindowCache.Key(start: 0, end: 239360, context: 0, emitAfter: 1)] {
+        XCTAssertEqual(same?.tokens, [1])
+        for changed in [key(start: 1_280), key(samples: [2, 1]), key(context: 1_280), key(emitAfter: 1)] {
             let value = await cache.value(for: changed)
             XCTAssertNil(value)
         }
-        await cache.retain([])
-        let count = await cache.count
-        XCTAssertEqual(count, 0)
+        await cache.store(window, for: key(start: 1_280))
+        let retired = await cache.value(for: original)
+        XCTAssertNil(retired)
     }
 
     func testInvalidAudioOffsetCannotAdvanceSessionOrContaminateNextRecording() async throws {
         let manager = AsrManager(config: .default)
-        let first = BufferedAsrSession(manager: manager)
+        let first = BufferedParakeet(manager: manager)
         do { try await first.append([], startingAt: 1); XCTFail("Expected out-of-order audio rejection") }
         catch { }
         try await first.append([], startingAt: 0)
         do { _ = try await first.preview(); XCTFail("Expected short audio rejection") }
         catch ASRError.invalidAudioData { }
         try await first.append([], startingAt: 0)
-        let second = BufferedAsrSession(manager: manager)
+        let second = BufferedParakeet(manager: manager)
         let a = await first.acceptedSampleCount
         let b = await second.acceptedSampleCount
         XCTAssertEqual(a, 0)
@@ -54,7 +59,7 @@ extension BufferedRecognitionTests {
             let data = try Data(contentsOf: URL(fileURLWithPath: directory).appendingPathComponent(name + ".f32"))
             XCTAssertEqual(data.count % 4, 0)
             let audio = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-            let session = BufferedAsrSession(manager: manager)
+            let session = BufferedParakeet(manager: manager)
             let started = Date()
             var accepted = 0
             for end in stride(from: 16_000, through: audio.count, by: 16_000) {

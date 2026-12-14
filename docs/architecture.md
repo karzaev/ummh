@@ -35,31 +35,31 @@ cannot satisfy readiness. Conversion failure, exhausted retries or unsafe cleanu
 prevent delivery. Final validation does not restart input after key release.
 Recovery preserves captured audio but cannot recover speech during a hardware outage.
 
-SpeechEngine owns a warm Parakeet TDT v3 recognizer and Silero VAD through
-FluidAudio. One-second streaming previews send only newly captured mono Float32
-16 kHz PCM with a checked sample offset. BufferedAsrSession retains full PCM for
-the current decoder's adaptive chunk boundaries and seam repair. It caches the
-inference output of completed nonfinal windows by their exact decode geometry.
-Changed boundaries are decoded again, old geometry is pruned, and the final tail
-uses the current decoder and merger. Caches are scoped to one recording and
-language. The short-utterance final pass retains VAD trimming and silence padding.
-A failed buffered session falls back to one clean final batch pass. Word agreement
-and punctuation-based prefix freezing are no longer used.
+SpeechEngine holds the selected model and a Silero VAD. Parakeet TDT v3
+receives one-second previews as deltas with a checked sample offset.
+BufferedParakeet retains full PCM and passes a recording-scoped
+`BatchWindowReuseContext` to FluidAudio for exact window reuse. FluidAudio
+owns adaptive boundaries, merging and gap repair. The short-utterance final
+pass trims silence and pads short input. Preview failure permits a clean
+final batch pass.
 
-Full PCM still grows with recording duration. Window reuse reduces repeated model
-work; it does not bound total application memory. FluidAudio's optional NeMo
-text-processing trait stays disabled. This pipeline does not use a cleanup LLM,
-TTS or inverse text normalization.
+When the opt-in hint setting is active, a bounded Accessibility read extracts
+up to 20 candidate terms from visible labels in the focused window. Editable
+fields and secure input are excluded. Terms are passed to Parakeet at the
+start of each recording and replaced by an empty list when no hints apply.
+FluidAudio bypasses window reuse for biased decoding. Hint reads and
+recognition run on the Mac.
 
-FluidAudio stays at the revision in Package.swift, with the reviewed changes in
-`patches/fluidaudio.patch`. The build and test scripts apply that exact patch and
-reject a different revision or unrelated checkout changes. The patch preallocates
-the v3 joint's top-K outputs, adds recording-scoped window reuse and validates
-compiled model programs and referenced
-weights before loading. Incomplete caches are repaired before Core ML is called;
-offline startup reports an error and preserves the cache. File downloads replace
-managed files whose published size differs. Equal-size content corruption is not
-detected. These checks run during model preparation, outside the recording loop.
+GigaAM Multilingual v2 uses transcribe.cpp on release. Long PCM is cut near
+quiet boundaries, with a fresh decode per section. The session still monitors
+microphone health while recording. The selected engine is stable until the
+recording and delivery finish. Model loading and explicit downloads happen
+before recording starts.
+
+SwiftPM pins FluidAudio 0.18.7 and the transcribe.cpp binding. FluidAudio
+validates compiled model caches and manages repairs. GigaAM downloads a pinned
+GGUF and verifies its size and SHA-256 before replacing a cached file.
+FluidAudio’s optional NeMo text processing is disabled.
 
 ## Sessions
 
@@ -119,14 +119,14 @@ when their displayed values change; streaming text continues to refresh the pane
 The application has no analytics SDK, installation identifier, event queue or
 telemetry endpoint. The transferred paste, shortcut and audio lifecycle helpers use Apple system
 frameworks without additional package dependencies. They do not use networking.
-FluidAudio's existing network paths download or repair model files from the model
-registry. Recognition and transcript delivery run locally. The About link opens
+Model downloads and cache repair fetch weights from the model registry.
+Recognition, on-screen hints and transcript delivery run locally. The About link opens
 the website only when clicked.
 
 ## Permissions and distribution
 
 Microphone permits capture. Accessibility permits the global event tap and
-optional paste. Input Monitoring is not requested. Permission checks run on
+optional paste and on-screen hints. Input Monitoring is not requested. Permission checks run on
 launch, activation and before recording; the app does not modify privacy data.
 
 Local builds use an Apple Development identity. Distribution packaging operates

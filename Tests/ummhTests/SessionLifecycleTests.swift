@@ -36,6 +36,53 @@ final class SessionLifecycleTests: XCTestCase {
     }
 
     @MainActor
+    func testModelSwitchPreparesSelectedModelAndLeavesMissingWeightsForExplicitDownload() async {
+        let rig = Rig()
+        await rig.ready()
+        rig.speech.prepareError = SpeechError.missingModel
+        rig.controller.selectModel(.gigaAM)
+        rig.controller.press()
+        await eventually { rig.controller.phase == .needsModel }
+        XCTAssertEqual(rig.speech.preparedModels, [.parakeet, .gigaAM])
+        XCTAssertEqual(rig.speech.downloads, [false, false])
+        XCTAssertEqual(rig.audio.starts, 0)
+        rig.speech.prepareError = nil
+        rig.controller.prepare(download: true)
+        await eventually { rig.controller.phase == .ready }
+        XCTAssertEqual(rig.speech.preparedModels.last, .gigaAM)
+        XCTAssertEqual(rig.speech.downloads.last, true)
+    }
+
+    @MainActor
+    func testHintsStayPerRecordingAndGigaAMFinalizesWithoutPreviews() async {
+        var hintRequests: [pid_t?] = []
+        let rig = Rig(readHints: { pid in hintRequests.append(pid); return ["pull request"] })
+        rig.settings.decoderHints = true
+        await rig.recording()
+        XCTAssertEqual(rig.speech.hints, [["pull request"]])
+        rig.controller.selectModel(.gigaAM)
+        XCTAssertEqual(rig.settings.model, .parakeet)
+        await rig.cancel()
+        rig.settings.decoderHints = false
+        await rig.recording()
+        XCTAssertEqual(rig.speech.hints.last, [])
+        await rig.cancel()
+        rig.settings.decoderHints = true
+        rig.controller.selectModel(.gigaAM)
+        await eventually { rig.controller.phase == .ready }
+        await rig.recording()
+        XCTAssertEqual(hintRequests, [100])
+        XCTAssertEqual(rig.speech.hints.last, [])
+        await rig.preview()
+        await eventually { rig.audio.validationModes.contains(true) }
+        XCTAssertTrue(rig.speech.previewOffsets.isEmpty)
+        rig.controller.release()
+        await eventually { rig.controller.phase == .copied }
+        XCTAssertEqual(rig.speech.finalSamples, rig.audio.samples)
+        XCTAssertEqual(rig.delivery.copies, ["final text"])
+    }
+
+    @MainActor
     func testRecordingStreamsWithHiddenLiveTextAndDeliversExactlyOnce() async {
         let rig = Rig()
         rig.settings.language = "auto"
@@ -496,7 +543,9 @@ private final class FakeAudio: AudioCapturing {
     var startup: Suspension<Void>?
     var startError: Error?
     var configurationError: Error?
+    var validationModes: [Bool] = []
     func validateInput(recover: Bool) async throws {
+        validationModes.append(recover)
         if let configurationError { throw configurationError }
     }
     func start(deviceUID: String) throws {
@@ -536,12 +585,16 @@ private final class FakeSpeech: SpeechRecognizing {
     var previewCancellations: [Bool] = []
     var previewOffsets: [Int] = []
     var previewSamples: [[Float]] = []
-    func prepare(download: Bool) async throws {
+    var preparedModels: [SpeechModel] = []
+    var hints: [[String]] = []
+    func prepare(model: SpeechModel, download: Bool) async throws {
+        preparedModels.append(model)
         downloads.append(download)
         if let prepareError { throw prepareError }
         if let preparation { try await preparation.wait() }
     }
-    func begin(language: String) async throws {
+    func begin(language: String, hints: [String]) async throws {
+        self.hints.append(hints)
         overlapped = overlapped || inFlight
         languages.append(language)
         if let beginning { try await beginning.wait() }
@@ -625,12 +678,13 @@ private final class Rig {
     let sleepPrevention = FakeSleepPrevention()
     let clock = TestClock()
     let controller: SessionController
-    init(autoPaste: Bool = false) {
+    init(autoPaste: Bool = false, readHints: @escaping @MainActor (pid_t?) async -> [String] = { _ in [] }) {
         defaults = UserDefaults(suiteName: suite)!
         defaults.set(autoPaste, forKey: "autoPaste")
         settings = Settings(defaults: defaults)
         controller = SessionController(settings: settings, capture: audio, speech: speech,
-                                       delivery: delivery, sound: sound, sleepPrevention: sleepPrevention, sleep: clock.sleep)
+                                       delivery: delivery, sound: sound, sleepPrevention: sleepPrevention, sleep: clock.sleep,
+                                       readHints: readHints)
     }
     deinit { defaults.removePersistentDomain(forName: suite) }
     func ready() async {

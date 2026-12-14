@@ -174,7 +174,7 @@ struct SettingsView: View {
             HStack {
                 Text("ummh").font(.title2.weight(.semibold))
                 Spacer()
-                Text("Parakeet TDT v3 · local").font(.caption).foregroundStyle(.secondary)
+                Text("On-device").font(.caption).foregroundStyle(.secondary)
             }
             Text(permissions.statusMessage(for: controller)).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             if controller.phase == .needsModel || controller.phase == .modelFailed {
@@ -194,12 +194,25 @@ struct SettingsView: View {
                         Text("Unavailable input").tag(settings.microphoneUID)
                     }
                 }
+                Picker("Speech model", selection: Binding(get: { settings.model }, set: controller.selectModel)) {
+                    ForEach(SpeechModel.allCases, id: \.self) { model in
+                        Text(model.title).tag(model)
+                    }
+                }
+                .disabled(!controller.canSelectModel)
                 Picker("Language", selection: $settings.language) {
                     Text("Русский").tag("ru")
                     Text("English").tag("en")
                     Text("Auto").tag("auto")
                 }
-                Toggle("Show live text above the waveform", isOn: $settings.showLiveText)
+                if settings.model.supportsLiveText {
+                    Toggle("Show live text above the waveform", isOn: $settings.showLiveText)
+                    Toggle("Use on-screen terms as hints", isOn: $settings.decoderHints)
+                        .help("Use visible text in the active app locally. Long dictation may take longer.")
+                } else {
+                    Text("GigaAM shows the result after you release the shortcut.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Toggle("Paste automatically", isOn: $settings.autoPaste)
             }
             .disabled(controller.phase.busy)

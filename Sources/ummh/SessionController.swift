@@ -12,14 +12,16 @@ final class SessionController: ObservableObject {
     private let sound: any RecordingFeedback
     private let sleepPrevention: any RecordingSleepPreventing
     private let sleep: @MainActor (Duration) async throws -> Void
+    private let readHints: @MainActor (pid_t?) async -> [String]
     @Published private(set) var phase: SessionPhase = .loading {
         didSet { logger.notice("State: \(String(describing: self.phase), privacy: .public)") }
     }
     @Published private(set) var partialText = ""
-    @Published private(set) var message = "Preparing Parakeet TDT v3…"
+    @Published private(set) var message = "Preparing speech model…"
     @Published private(set) var showsSessionError = false
     @Published var shortcutAvailable = false
-    private var modelReady = false
+    private var readyModel: SpeechModel?
+    var canSelectModel: Bool { operation == nil && !phase.busy }
     private var operation: Task<Void, Never>?
     private var releaseSignal: AsyncThrowingStream<Void, Error>.Continuation?
     private var previewDelay: Task<Void, Error>?
@@ -29,12 +31,14 @@ final class SessionController: ObservableObject {
 
     convenience init(settings: Settings) {
         self.init(settings: settings, capture: AudioCapture(), speech: SpeechEngine(),
-                  delivery: SystemTranscriptDelivery(), sound: SoundFeedback(), sleepPrevention: ScreenSleepPreventer())
+                  delivery: SystemTranscriptDelivery(), sound: SoundFeedback(), sleepPrevention: ScreenSleepPreventer(),
+                  readHints: DecoderHints.capture)
     }
 
     init(settings: Settings, capture: any AudioCapturing, speech: any SpeechRecognizing,
          delivery: any TranscriptDelivering, sound: any RecordingFeedback, sleepPrevention: any RecordingSleepPreventing,
-         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         readHints: @escaping @MainActor (pid_t?) async -> [String] = { _ in [] }) {
         self.settings = settings
         self.capture = capture
         self.speech = speech
@@ -42,21 +46,30 @@ final class SessionController: ObservableObject {
         self.sound = sound
         self.sleepPrevention = sleepPrevention
         self.sleep = sleep
+        self.readHints = readHints
+    }
+
+    func selectModel(_ model: SpeechModel) {
+        guard canSelectModel, settings.model != model else { return }
+        settings.model = model
+        prepare()
     }
 
     func prepare(download: Bool = false) {
-        guard operation == nil, !modelReady else { return }
-        message = download ? "Downloading and preparing the local speech models…" : "Loading Parakeet TDT v3…"
+        let model = settings.model
+        guard operation == nil, readyModel != model else { return }
+        readyModel = nil
+        message = download ? "Downloading \(model.title)…" : "Loading \(model.title)…"
         phase = .loading
         operation = Task {
             defer { operation = nil }
             do {
-                try await speech.prepare(download: download)
-                modelReady = true
+                try await speech.prepare(model: model, download: download)
+                readyModel = model
                 message = "Ready to dictate"
                 phase = .ready
             } catch SpeechError.missingModel {
-                message = "Download Parakeet TDT v3 to enable dictation."
+                message = "Download \(model.title) to enable dictation."
                 phase = .needsModel
             } catch {
                 message = "Could not prepare the speech model. \(error.localizedDescription)"
@@ -66,7 +79,8 @@ final class SessionController: ObservableObject {
     }
 
     func press() {
-        guard modelReady, phase == .ready || phase == .copied || phase == .failed else { return }
+        guard let model = readyModel, model == settings.model,
+              phase == .ready || phase == .copied || phase == .failed else { return }
         operation?.cancel()
         sessionID += 1
         let id = sessionID
@@ -74,12 +88,16 @@ final class SessionController: ObservableObject {
         let microphone = settings.microphoneUID
         let autoPaste = settings.autoPaste
         let target = delivery.targetPID()
+        let useHints = model == .parakeet && settings.decoderHints
         cancellationMessage = nil
         showsSessionError = false
         partialText = ""
         message = "Starting microphone…"
         phase = .starting
-        operation = Task { await runSession(id, language: language, microphone: microphone, autoPaste: autoPaste, target: target) }
+        operation = Task {
+            await runSession(id, model: model, language: language, microphone: microphone,
+                             autoPaste: autoPaste, target: target, useHints: useHints)
+        }
     }
 
     func release() {
@@ -109,7 +127,8 @@ final class SessionController: ObservableObject {
         releaseSignal = nil
     }
 
-    private func runSession(_ id: Int, language: String, microphone: String, autoPaste: Bool, target: pid_t?) async {
+    private func runSession(_ id: Int, model: SpeechModel, language: String, microphone: String,
+                            autoPaste: Bool, target: pid_t?, useHints: Bool) async {
         defer {
             if id == sessionID {
                 capture.requestStop()
@@ -120,7 +139,9 @@ final class SessionController: ObservableObject {
             }
         }
         do {
-            try await speech.begin(language: language)
+            let hints = useHints ? await readHints(target) : []
+            try Task.checkCancellation()
+            try await speech.begin(language: language, hints: hints)
             try Task.checkCancellation()
             sleepPrevention.start()
             try await capture.start(deviceUID: microphone)
@@ -132,7 +153,7 @@ final class SessionController: ObservableObject {
             soundActive = true
             message = "Listening · release the shortcut to copy"
             phase = .recording
-            let samples = try await record(until: releases)
+            let samples = try await record(until: releases, preview: model.supportsLiveText)
             try Task.checkCancellation()
             let text = try await speech.finish(samples, batchOnly: false).trimmingCharacters(in: .whitespacesAndNewlines)
             try Task.checkCancellation()
@@ -187,11 +208,11 @@ final class SessionController: ObservableObject {
         }
     }
 
-    private func record(until releases: AsyncThrowingStream<Void, Error>) async throws -> [Float] {
+    private func record(until releases: AsyncThrowingStream<Void, Error>, preview: Bool) async throws -> [Float] {
         defer { releaseSignal = nil; previewDelay = nil }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                do { try await self.streamPreview() }
+                do { try await self.monitorRecording(preview: preview) }
                 catch { if !Task.isCancelled { throw error } }
             }
             group.addTask {
@@ -208,7 +229,7 @@ final class SessionController: ObservableObject {
         return samples
     }
 
-    private func streamPreview() async throws {
+    private func monitorRecording(preview: Bool) async throws {
         var offset = 0
         while !Task.isCancelled, phase == .recording {
             let delay = Task { try await self.sleep(.seconds(1)) }
@@ -226,6 +247,7 @@ final class SessionController: ObservableObject {
             try Task.checkCancellation()
             guard phase == .recording else { return }
             if capture.hasConversionFailure { throw CaptureError.conversion }
+            guard preview else { continue }
             let samples = capture.snapshot(from: offset)
             guard !samples.isEmpty else { continue }
             let text = try await speech.preview(samples, startingAt: offset)
