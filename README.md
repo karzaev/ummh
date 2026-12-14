@@ -12,8 +12,9 @@ Enable **Paste automatically** to insert it into the active app. **Escape** canc
 Paste checks the focused field when it can. The result stays on the clipboard
 if insertion fails or cannot be confirmed; ummh never retries automatically.
 
-Choose the shortcut, microphone and language in Settings. Builds from source
-also include a speech-model picker and decoder hints.
+Click the shortcut field in Settings to record a new key or key combination.
+Settings also include microphone and language selection. Builds from source
+include a speech-model picker and decoder hints.
 Parakeet TDT v3 is the default and supports live text. The experimental GigaAM
 Multilingual v2 shows the transcript after release.
 

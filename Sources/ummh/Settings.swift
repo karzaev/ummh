@@ -7,6 +7,18 @@ struct HoldShortcut: Codable, Equatable {
     var modifierOnly: Bool = true
     var label: String = "Right Command"
 
+    static let modifierKeys: [UInt16: (name: String, symbol: String)] = [
+        54: ("Right Command", "Right ⌘"), 55: ("Left Command", "Left ⌘"),
+        56: ("Left Shift", "Left ⇧"), 60: ("Right Shift", "Right ⇧"),
+        58: ("Left Option", "Left ⌥"), 61: ("Right Option", "Right ⌥"),
+        59: ("Left Control", "Left ⌃"), 62: ("Right Control", "Right ⌃"),
+        63: ("Fn", "fn"),
+    ]
+
+    var displayLabel: String {
+        modifierOnly ? Self.modifierKeys[keyCode]?.symbol ?? label : label
+    }
+
     static let supportedFlags: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn]
     func matches(_ flags: CGEventFlags) -> Bool {
         flags.intersection(Self.supportedFlags).rawValue == modifiers

@@ -5,9 +5,13 @@
 - Select Parakeet TDT v3 or experimental GigaAM Multilingual v2 in Settings.
   GigaAM returns text on release and splits long recordings near quiet boundaries.
 - Add opt-in, per-recording Parakeet hints from visible text in the active app.
+- Align the shortcut field with the other settings and display modifier symbols
+  while retaining the side for standalone modifier keys.
+- Load only the default Parakeet encoder during normal startup to avoid
+  compiling optional encoder functions before the settings become usable.
 - Use FluidAudio 0.18.7 for upstream window reuse, seam repair and decoder hints.
   This replaces the earlier dependency patch.
-- Verified 101 automated tests, with the opt-in decoder parity suite skipped.
+- Verified 102 automated tests, with the opt-in decoder parity suite skipped.
   Offline replays exercised both models, decoder hints and long dictation.
   The signed app loaded GigaAM from its embedded framework.
 

@@ -59,6 +59,8 @@ before recording starts.
 SwiftPM pins FluidAudio 0.18.7 and the transcribe.cpp binding. FluidAudio
 validates compiled model caches and manages repairs. GigaAM downloads a pinned
 GGUF and verifies its size and SHA-256 before replacing a cached file.
+Parakeet opens the default encoder directly from the validated local cache
+during normal startup. Explicit retry can use FluidAudio’s repair loader.
 FluidAudio’s optional NeMo text processing is disabled.
 
 ## Sessions

@@ -52,7 +52,7 @@ extension BufferedRecognitionTests {
         }
         ModelHub.offlineMode = true
         defer { ModelHub.offlineMode = false }
-        let models = try await AsrModels.load(from: AsrModels.defaultCacheDirectory(for: .v3),
+        let models = try AsrModels.loadLocal(from: AsrModels.defaultCacheDirectory(for: .v3),
                                              version: .v3, encoderPrecision: .int8)
         let manager = AsrManager(config: .default, models: models)
         for name in ["long-60", "long-180", "long-600"] {

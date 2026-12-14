@@ -156,14 +156,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "Press a shortcut to hold while dictating"
         alert.informativeText = "Use a modifier key on its own, or a modified key combination. Escape cancels."
         alert.addButton(withTitle: "Cancel")
-        let modifierNames: [UInt16: String] = [54: "Right Command", 55: "Left Command", 56: "Left Shift", 60: "Right Shift",
-                                               58: "Left Option", 61: "Right Option", 59: "Left Control", 62: "Right Control", 63: "Fn"]
         var selected: HoldShortcut?
         var modifierCandidate: HoldShortcut?
         shortcutEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             if event.type == .keyDown, event.keyCode == 53 { NSApp.stopModal(); return nil }
             let flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)).intersection(HoldShortcut.supportedFlags)
-            if event.type == .flagsChanged, let name = modifierNames[event.keyCode],
+            if event.type == .flagsChanged, let name = HoldShortcut.modifierKeys[event.keyCode]?.name,
                HotkeyMonitor.modifierIsDown(event.keyCode, flags: CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))) {
                 // Wait for release: the user may still be forming a modified key chord.
                 modifierCandidate = HoldShortcut(keyCode: event.keyCode, modifiers: flags.rawValue, modifierOnly: true, label: name)

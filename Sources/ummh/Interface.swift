@@ -182,10 +182,20 @@ struct SettingsView: View {
             }
             if controller.phase == .loading { ProgressView().controlSize(.small) }
             Form {
-                HStack {
-                    Text("Hold to dictate")
-                    Spacer()
-                    Button(settings.shortcut.label, action: onShortcutChange)
+                LabeledContent("Hold to dictate") {
+                    Button(action: onShortcutChange) {
+                        HStack(spacing: 8) {
+                            Text(settings.shortcut.displayLabel)
+                                .font(.system(.body, design: .monospaced))
+                            Image(systemName: "pencil")
+                                .imageScale(.small)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Click, then press a key or key combination.")
+                    .accessibilityLabel("Change dictation shortcut")
+                    .accessibilityValue(settings.shortcut.label)
                 }
                 Picker("Microphone", selection: $settings.microphoneUID) {
                     Text("System default").tag("")

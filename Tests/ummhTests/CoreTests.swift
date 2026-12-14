@@ -4,6 +4,12 @@ import AppKit
 @testable import ummh
 
 final class ShortcutTests: XCTestCase {
+    func testShortcutDisplayDistinguishesModifierSidesAndPreservesChords() {
+        XCTAssertEqual(HoldShortcut().displayLabel, "Right ⌘")
+        XCTAssertEqual(HoldShortcut(keyCode: 55, label: "Left Command").displayLabel, "Left ⌘")
+        XCTAssertEqual(HoldShortcut(keyCode: 9, modifierOnly: false, label: "⌘V").displayLabel, "⌘V")
+    }
+
     @MainActor
     func testDisabledTapCancelsHoldAndReleaseDoesNotRestartIt() async {
         let monitor = HotkeyMonitor()

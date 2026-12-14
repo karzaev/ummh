@@ -56,7 +56,16 @@ actor SpeechEngine {
             directory = try await AsrModels.download(version: .v3, encoderPrecision: .int8)
         }
         logger.notice("Loading Parakeet models")
-        let models = try await AsrModels.load(from: directory, version: .v3, encoderPrecision: .int8)
+        let models: AsrModels
+        do {
+            // Use the default encoder from the validated cache. The hub loader
+            // also compiles every optional encoder function before returning.
+            models = try AsrModels.loadLocal(from: directory, version: .v3, encoderPrecision: .int8)
+        } catch {
+            guard download else { throw error }
+            try Task.checkCancellation()
+            models = try await AsrModels.load(from: directory, version: .v3, encoderPrecision: .int8)
+        }
         logger.notice("Parakeet models loaded")
         let loaded = AsrManager(config: .default, models: models)
         // Load VAD before exposing readiness, never in the first microphone callback.
