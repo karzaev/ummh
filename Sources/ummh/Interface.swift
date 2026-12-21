@@ -98,7 +98,10 @@ final class RecordingPanel: NSPanel {
 
     init(controller: SessionController) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        contentView = NSHostingView(rootView: RecordingView(controller: controller, settings: controller.settings))
+        let hostingView = NSHostingView(rootView: RecordingView(controller: controller, settings: controller.settings))
+        // The panel sets its own frame in refresh().
+        hostingView.sizingOptions = []
+        contentView = hostingView
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true

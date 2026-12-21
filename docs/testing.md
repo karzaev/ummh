@@ -89,6 +89,15 @@ recording and check that the panel moves to the remaining display and the
 transcript is delivered on release. Start another recording with the cursor on
 the desired display to verify that the selection resets when the panel closes.
 
+On a Mac with two extended displays, an AppKit check opens the compact panel on
+each display, moves the pointer to the other display and expands the panel with
+a simulated live transcription. It checks the frame and display before closing
+the panel, then restores the pointer. Run it from an unlocked desktop:
+
+```sh
+UMMH_TEST_RECORDING_DISPLAYS=1 ./scripts/test.sh --filter testRecordingPanelOpensAndExpandsOnEachDisplay
+```
+
 File replay is available for recognition diagnostics:
 
 ```sh

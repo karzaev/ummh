@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give the recording panel sole control of its window size when it opens or
+  expands for live text. An opt-in AppKit test covers both transitions and
+  retained display selection on a two-display Mac.
 - Select Parakeet TDT v3 or experimental GigaAM Multilingual v2 in Settings.
   GigaAM returns text on release and splits long recordings near quiet boundaries.
 - Add opt-in, per-recording Parakeet hints from visible text in the active app.

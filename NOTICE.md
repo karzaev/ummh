@@ -20,6 +20,8 @@ VoiceInk reference revision `1b04d42c`.
   that returns all original events unchanged.
 - The recording panel's cursor-first placement and retained display selection
   follow VoiceInk's `RecorderScreenResolver.swift` at revision `f2c6563e`.
+  The hosting view disables automatic window sizing as in VoiceInk's
+  `MiniWindowManager.swift` at revision `d5f7aab2d6`.
 - `Sources/ummh/ScreenSleepPreventer.swift` adapts the recording-scoped display
   sleep assertion from `ScreenSleepPreventer.swift` at revision `c9e2544d`.
   Menu-bar updates follow the state-change-only approach in VoiceInk PR #1069.

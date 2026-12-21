@@ -111,6 +111,7 @@ recreation, and availability changes update the existing status. Recovery never
 replays a key press or starts a recording.
 
 The recording panel opens on the display under the cursor and keeps that display until it closes.
+It sets its own frame in AppKit, with automatic window sizing disabled on the SwiftUI hosting view.
 If the display disappears, the panel selects an available display when macOS
 reports the change. The recording session continues if its microphone remains available.
 The menu is created once. Status text and the menu-bar image are updated only

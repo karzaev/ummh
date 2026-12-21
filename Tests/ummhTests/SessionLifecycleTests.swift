@@ -1,8 +1,62 @@
+import AppKit
 import Foundation
+import class SwiftUI.NSHostingView
 import XCTest
 @testable import ummh
 
 final class SessionLifecycleTests: XCTestCase {
+    @MainActor
+    func testRecordingPanelOpensAndExpandsOnEachDisplay() async throws {
+        guard ProcessInfo.processInfo.environment["UMMH_TEST_RECORDING_DISPLAYS"] == "1" else {
+            throw XCTSkip("Set UMMH_TEST_RECORDING_DISPLAYS=1 on a Mac with two extended displays.")
+        }
+        _ = NSApplication.shared
+        let screens = NSScreen.screens
+        guard screens.count >= 2 else { throw XCTSkip("Two extended displays are required.") }
+        let originalCursor = try XCTUnwrap(CGEvent(source: nil)).location
+        let rig = Rig()
+        rig.settings.showLiveText = true
+        let panel = RecordingPanel(controller: rig.controller)
+        defer {
+            panel.orderOut(nil)
+            CGWarpMouseCursorPosition(originalCursor)
+        }
+
+        let hostingView = try XCTUnwrap(panel.contentView as? NSHostingView<RecordingView>)
+        XCTAssertTrue(hostingView.sizingOptions.isEmpty)
+
+        func moveCursor(to screen: NSScreen) async throws {
+            let displayNumber = try XCTUnwrap(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            let bounds = CGDisplayBounds(displayNumber.uint32Value)
+            XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY)), .success)
+            await eventually { screen.frame.contains(NSEvent.mouseLocation) }
+        }
+
+        for (index, screen) in screens.enumerated() {
+            try await moveCursor(to: screen)
+            await rig.recording()
+            panel.refresh(rig.controller)
+            XCTAssertTrue(panel.isVisible, screen.localizedName)
+            XCTAssertEqual(panel.screen?.frame, screen.frame)
+            XCTAssertEqual(panel.frame.size, NSSize(width: 124, height: 44))
+
+            try await moveCursor(to: screens[(index + 1) % screens.count])
+            await rig.preview()
+            await eventually { !rig.controller.partialText.isEmpty }
+            panel.refresh(rig.controller)
+            hostingView.layoutSubtreeIfNeeded()
+            await Task.yield()
+            XCTAssertTrue(panel.isVisible, screen.localizedName)
+            XCTAssertEqual(panel.screen?.frame, screen.frame)
+            XCTAssertEqual(panel.frame.size, NSSize(width: 360, height: 105))
+            XCTAssertEqual(hostingView.bounds.size, panel.frame.size)
+
+            await rig.cancel()
+            panel.refresh(rig.controller)
+            XCTAssertFalse(panel.isVisible)
+        }
+    }
+
     @MainActor
     func testPreparationIsSingleFlightAndModelFailuresCanRetry() async {
         let rig = Rig()
